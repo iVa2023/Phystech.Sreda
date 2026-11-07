@@ -7,14 +7,21 @@ public class User {
     private final String login;
 
     public User(UUID id, String login) {
-        throw new UnsupportedOperationException();
+        if (id == null) {
+            throw new IllegalArgumentException("id is null");
+        }
+        if (login == null || !login.matches("[a-z0-9._-]{3,32}")) {
+            throw new IllegalArgumentException("invalid login");
+        }
+        this.id = id;
+        this.login = login;
     }
 
     public UUID id() {
-        throw new UnsupportedOperationException();
+        return id;
     }
 
     public String login() {
-        throw new UnsupportedOperationException();
+        return login;
     }
 }
