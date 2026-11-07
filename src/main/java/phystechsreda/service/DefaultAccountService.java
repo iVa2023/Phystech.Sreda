@@ -165,6 +165,13 @@ public class DefaultAccountService implements AccountService {
             throw new IllegalStateException("Недостаточно прав для изменения ролей");
         }
         AccountProfile target = getOrCreateProfile(targetUserId);
+        if (!moderator.roles().contains(UserRole.MODERATOR)
+                && (target.roles().contains(UserRole.MODERATOR)
+                    || target.roles().contains(UserRole.DORM_ADMIN)
+                    || (newRoles != null && (newRoles.contains(UserRole.MODERATOR)
+                        || newRoles.contains(UserRole.DORM_ADMIN))))) {
+            throw new IllegalStateException("Только модератор может менять административные роли");
+        }
         AccountProfile updated = target.withRoles(newRoles);
         accountRepository.save(updated);
         return updated;
@@ -173,7 +180,7 @@ public class DefaultAccountService implements AccountService {
     @Override
     public AccountProfile adjustTrustTokens(UUID userId, int delta) {
         AccountProfile current = getOrCreateProfile(userId);
-        int updatedBalance = Math.max(0, current.trustTokens() + delta);
+        int updatedBalance = (int) Math.clamp((long) current.trustTokens() + delta, 0, Integer.MAX_VALUE);
         AccountProfile updated = current.withTrustTokens(updatedBalance);
         accountRepository.save(updated);
         return updated;
@@ -198,7 +205,7 @@ public class DefaultAccountService implements AccountService {
     }
 
     @Override
-    public Review leaveReview(
+    public synchronized Review leaveReview(
             UUID authorId,
             UUID targetUserId,
             UUID dealId,
@@ -212,6 +219,14 @@ public class DefaultAccountService implements AccountService {
                 .activeRestrictions()
                 .contains(RestrictionType.CANNOT_LEAVE_REVIEWS)) {
             throw new IllegalStateException("Вам запрещено оставлять отзывы");
+        }
+        if (!dealChecker.hasConfirmedDeal(dealId, authorId, targetUserId)) {
+            throw new IllegalStateException("Отзыв доступен только участникам завершённого задания");
+        }
+        boolean alreadyReviewed = reviewRepository.findByTargetUserId(targetUserId).stream()
+                .anyMatch(review -> review.authorId().equals(authorId) && review.dealId().equals(dealId));
+        if (alreadyReviewed) {
+            throw new IllegalStateException("Отзыв по этому заданию уже существует");
         }
         Review review =
                 new Review(

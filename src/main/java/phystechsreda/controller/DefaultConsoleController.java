@@ -10,7 +10,7 @@ import phystechsreda.model.User;
 import phystechsreda.service.AuthService;
 
 public class DefaultConsoleController implements ConsoleController {
-    private static final String ESC = "\u001b";
+    private static final String BACK = "esc";
 
     private final AuthService authService;
     private final HomeController homeController;
@@ -29,16 +29,16 @@ public class DefaultConsoleController implements ConsoleController {
     @Override
     public void run() {
         System.out.println("Добро пожаловать в Физтех.Среду!");
-        System.out.println("Esc и Enter: вернуться назад, в главном меню — выйти.");
+        System.out.println("Введите esc и нажмите Enter, чтобы вернуться назад или выйти из главного меню.");
         while (!inputClosed) {
             String command = readLine("""
 
                 Выберите действие:
                 1. Зарегистрироваться
                 2. Войти
-                Esc. Выйти
+                esc. Выйти
                 """);
-            if (command == null || isEscape(command)) {
+            if (command == null || isBack(command)) {
                 break;
             }
 
@@ -53,7 +53,7 @@ public class DefaultConsoleController implements ConsoleController {
     }
 
     private void handleRegistration() {
-        System.out.println("Регистрация. Esc и Enter — вернуться в меню.");
+        System.out.println("Регистрация. Введите esc, чтобы вернуться в главное меню.");
 
         String email = ask("Почта (@phystech.edu): ", authService::validateEmail);
         if (email == null) return;
@@ -95,13 +95,13 @@ public class DefaultConsoleController implements ConsoleController {
     }
 
     private void handleLogin() {
-        System.out.println("Вход. Esc и Enter — вернуться в меню.");
+        System.out.println("Вход. Введите esc, чтобы вернуться в главное меню.");
 
         String email = readLine("Почта: ");
-        if (email == null || isEscape(email)) return;
+        if (email == null || isBack(email)) return;
 
         String password = readLine("Пароль: ");
-        if (password == null || isEscape(password)) return;
+        if (password == null || isBack(password)) return;
 
         try {
             User user = authService.login(email, password);
@@ -115,7 +115,7 @@ public class DefaultConsoleController implements ConsoleController {
     private <T> T ask(String prompt, Function<String, T> validator) {
         while (true) {
             String line = readLine(prompt);
-            if (line == null || isEscape(line)) {
+            if (line == null || isBack(line)) {
                 return null;
             }
             try {
@@ -139,8 +139,8 @@ public class DefaultConsoleController implements ConsoleController {
         }
     }
 
-    private boolean isEscape(String line) {
-        return line.strip().equals(ESC);
+    private boolean isBack(String line) {
+        return line.strip().equalsIgnoreCase(BACK);
     }
 
     private String readLine(String prompt) {
