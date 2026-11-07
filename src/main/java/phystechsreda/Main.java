@@ -1,14 +1,15 @@
 package phystechsreda;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Scanner;
+import javax.sql.DataSource;
 
 import phystechsreda.controller.ConsoleController;
 import phystechsreda.controller.DefaultConsoleController;
 import phystechsreda.controller.HomeController;
 import phystechsreda.controller.StubHomeController;
+import phystechsreda.repository.Database;
 import phystechsreda.repository.InMemoryUserRepository;
 import phystechsreda.repository.JdbcUserRepository;
 import phystechsreda.repository.UserRepository;
@@ -38,10 +39,14 @@ public class Main {
         String url = env("DB_URL", "jdbc:postgresql://localhost:5432/sreda");
         String user = env("DB_USER", "sreda");
         String password = env("DB_PASSWORD", "sreda");
-        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+        DataSource source = Database.dataSource(url, user, password);
+        try (Connection connection = source.getConnection()) {
             System.out.println("Подключено к базе данных.");
-            return new JdbcUserRepository(url, user, password);
+            return new JdbcUserRepository(source);
         } catch (SQLException e) {
+            if (System.getenv("DB_URL") != null) {
+                throw new IllegalStateException("Не удалось подключиться к БД из DB_URL", e);
+            }
             System.out.println("База данных недоступна, аккаунты хранятся в памяти до закрытия программы.");
             return new InMemoryUserRepository();
         }

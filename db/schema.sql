@@ -1,11 +1,112 @@
-CREATE TABLE users (
-    id UUID PRIMARY KEY,
-    email VARCHAR(254) NOT NULL UNIQUE,
+BEGIN;
+
+CREATE TYPE public.listing_status AS ENUM ('DRAFT', 'PUBLISHED', 'ARCHIVED');
+CREATE TYPE public.task_status AS ENUM (
+    'OPEN', 'REOPENED', 'IN_PROGRESS', 'IN_REVIEW',
+    'REWORK', 'DISPUTED', 'COMPLETED', 'CANCELLED'
+);
+CREATE TYPE public.task_reward_kind AS ENUM ('PAID', 'BARTER', 'FREE');
+
+CREATE TABLE public.users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email VARCHAR(254) NOT NULL UNIQUE
+        CONSTRAINT users_email_phystech_check
+        CHECK (email ~* '^[^[:space:]@]+@phystech[.]edu$'),
     password_hash TEXT NOT NULL,
-    first_name VARCHAR(50) NOT NULL,
-    last_name VARCHAR(50) NOT NULL,
-    phone VARCHAR(12) NOT NULL UNIQUE,
+    phone VARCHAR(12) NOT NULL UNIQUE CHECK (phone ~ '^[+]7[0-9]{10}$'),
     school VARCHAR(10) NOT NULL,
     course SMALLINT NOT NULL CHECK (course BETWEEN 1 AND 6),
-    email_verified BOOLEAN NOT NULL
+    email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    name TEXT NOT NULL,
+    skills TEXT[] NOT NULL DEFAULT '{}',
+    skills_description TEXT,
+    room TEXT,
+    is_moderator BOOLEAN NOT NULL DEFAULT FALSE,
+    blocked_at TIMESTAMPTZ,
+    blocked_by UUID REFERENCES public.users(id) ON DELETE RESTRICT,
+    block_reason TEXT,
+    CONSTRAINT users_block_details_check CHECK (
+        (blocked_at IS NULL AND blocked_by IS NULL AND block_reason IS NULL)
+        OR (blocked_at IS NOT NULL AND blocked_by IS NOT NULL
+            AND block_reason IS NOT NULL AND btrim(block_reason) <> '')
+    )
 );
+
+CREATE TABLE public.goods (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    seller_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    title VARCHAR(200) NOT NULL CHECK (btrim(title) <> ''),
+    description TEXT NOT NULL CHECK (btrim(description) <> ''),
+    category TEXT NOT NULL CHECK (btrim(category) <> ''),
+    condition VARCHAR(30) NOT NULL CHECK (btrim(condition) <> ''),
+    price NUMERIC(12,2) CHECK (price >= 0 AND price <> 'NaN'::numeric),
+    status public.listing_status NOT NULL DEFAULT 'DRAFT',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE public.events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organizer_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    title VARCHAR(200) NOT NULL CHECK (btrim(title) <> ''),
+    description TEXT NOT NULL CHECK (btrim(description) <> ''),
+    category TEXT NOT NULL CHECK (btrim(category) <> ''),
+    location VARCHAR(250) NOT NULL CHECK (btrim(location) <> ''),
+    starts_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ CHECK (ends_at > starts_at),
+    price NUMERIC(12,2) CHECK (price >= 0 AND price <> 'NaN'::numeric),
+    status public.listing_status NOT NULL DEFAULT 'DRAFT',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE public.tasks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    customer_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    assignee_id UUID REFERENCES public.users(id) ON DELETE RESTRICT,
+    title VARCHAR(200) NOT NULL CHECK (btrim(title) <> ''),
+    description TEXT NOT NULL CHECK (btrim(description) <> ''),
+    category TEXT NOT NULL CHECK (btrim(category) <> ''),
+    deadline_at TIMESTAMPTZ NOT NULL,
+    room TEXT,
+    required_skills TEXT[] NOT NULL DEFAULT '{}',
+    min_rating NUMERIC(3,2) CHECK (min_rating BETWEEN 1 AND 5),
+    reward_kind public.task_reward_kind NOT NULL,
+    price NUMERIC(12,2) CHECK (price > 0 AND price <> 'NaN'::numeric),
+    barter_description TEXT,
+    status public.task_status NOT NULL DEFAULT 'OPEN',
+    submitted_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    -- Keep one-to-many task records inside tasks to satisfy the four-table scope.
+    -- The service owns validation, permissions and atomic updates of these arrays.
+    applications JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(applications) = 'array'),
+    invitations JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(invitations) = 'array'),
+    reviews JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(reviews) = 'array'),
+    history JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(history) = 'array'),
+    notifications JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(notifications) = 'array'),
+
+    CONSTRAINT tasks_reward_check CHECK (
+        (reward_kind = 'PAID' AND barter_description IS NULL)
+        OR (reward_kind = 'BARTER' AND price IS NULL)
+        OR (reward_kind = 'FREE' AND price IS NULL AND barter_description IS NULL)
+    ),
+    CONSTRAINT tasks_distinct_participants CHECK (customer_id <> assignee_id),
+    CONSTRAINT tasks_assignment_check CHECK (
+        (assignee_id IS NULL) = (status IN ('OPEN', 'REOPENED', 'CANCELLED'))
+    ),
+    CONSTRAINT tasks_review_timestamp_check CHECK (
+        status NOT IN ('IN_REVIEW', 'DISPUTED', 'COMPLETED') OR submitted_at IS NOT NULL
+    ),
+    CONSTRAINT tasks_completion_timestamp_check CHECK (
+        (completed_at IS NOT NULL) = (status = 'COMPLETED')
+        AND (completed_at IS NULL OR completed_at >= submitted_at)
+    )
+);
+
+CREATE INDEX goods_seller_id_idx ON public.goods(seller_id);
+CREATE INDEX events_organizer_id_idx ON public.events(organizer_id);
+CREATE INDEX tasks_customer_id_idx ON public.tasks(customer_id);
+CREATE INDEX tasks_assignee_id_idx ON public.tasks(assignee_id);
+
+COMMIT;
