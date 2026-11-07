@@ -5,14 +5,21 @@ public class StoredUser {
     private final String passwordHash;
 
     public StoredUser(User user, String passwordHash) {
-        throw new UnsupportedOperationException();
+        if (user == null) {
+            throw new IllegalArgumentException("user is null");
+        }
+        if (passwordHash == null || passwordHash.isBlank()) {
+            throw new IllegalArgumentException("passwordHash is empty");
+        }
+        this.user = user;
+        this.passwordHash = passwordHash;
     }
 
     public User user() {
-        throw new UnsupportedOperationException();
+        return user;
     }
 
     public String passwordHash() {
-        throw new UnsupportedOperationException();
+        return passwordHash;
     }
 }
