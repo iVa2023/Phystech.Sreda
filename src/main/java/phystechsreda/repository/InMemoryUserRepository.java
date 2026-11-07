@@ -8,14 +8,23 @@ import java.util.Optional;
 import phystechsreda.model.StoredUser;
 
 public class InMemoryUserRepository implements UserRepository {
-    private final Map<String, StoredUser> users = new HashMap<>();
+    private final Map<String, StoredUser> usersByEmail = new HashMap<>();
+    private final Map<String, StoredUser> usersByPhone = new HashMap<>();
 
     @Override
-    public synchronized Optional<StoredUser> findByLogin(String normalizedLogin) {
-        if (normalizedLogin == null) {
-            throw new IllegalArgumentException("login is null");
+    public synchronized Optional<StoredUser> findByEmail(String normalizedEmail) {
+        if (normalizedEmail == null) {
+            throw new IllegalArgumentException("email is null");
         }
-        return Optional.ofNullable(users.get(normalizedLogin));
+        return Optional.ofNullable(usersByEmail.get(normalizedEmail));
+    }
+
+    @Override
+    public synchronized Optional<StoredUser> findByPhone(String normalizedPhone) {
+        if (normalizedPhone == null) {
+            throw new IllegalArgumentException("phone is null");
+        }
+        return Optional.ofNullable(usersByPhone.get(normalizedPhone));
     }
 
     @Override
@@ -23,16 +32,21 @@ public class InMemoryUserRepository implements UserRepository {
         if (user == null) {
             throw new IllegalArgumentException("user is null");
         }
-        String login = user.user().login();
-        if (users.containsKey(login)) {
-            throw new AuthException(AuthException.Code.LOGIN_TAKEN);
+        String email = user.user().email();
+        String phone = user.user().phone();
+        if (usersByEmail.containsKey(email)) {
+            throw new AuthException(AuthException.Code.EMAIL_TAKEN);
         }
-        for (StoredUser existing : users.values()) {
+        if (usersByPhone.containsKey(phone)) {
+            throw new AuthException(AuthException.Code.PHONE_TAKEN);
+        }
+        for (StoredUser existing : usersByEmail.values()) {
             if (existing.user().id().equals(user.user().id())) {
                 throw new IllegalArgumentException("id already exists");
             }
         }
-        users.put(login, user);
+        usersByEmail.put(email, user);
+        usersByPhone.put(phone, user);
         return user;
     }
 }

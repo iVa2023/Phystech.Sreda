@@ -6,7 +6,9 @@ import java.util.Optional;
 import phystechsreda.model.StoredUser;
 
 public interface UserRepository {
-    Optional<StoredUser> findByLogin(String normalizedLogin);
+    Optional<StoredUser> findByEmail(String normalizedEmail);
+
+    Optional<StoredUser> findByPhone(String normalizedPhone);
 
     StoredUser insert(StoredUser user) throws AuthException;
 }
