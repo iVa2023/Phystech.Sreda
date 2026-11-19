@@ -12,7 +12,6 @@ import java.util.*;
 
 import static phystechsreda.model.Marketplace.Stage.*;
 
-/** Operations on the marketplace snapshot inside one repository transaction. */
 public class GoodsService {
     protected final Marketplace market;
     protected final UUID actor;
@@ -528,7 +527,6 @@ public class GoodsService {
             if (r.event != null) {
                 Event e = market.events.get(r.event);
                 String version = e == null || e.status().equals("ARCHIVED") ? "отменено" : e.version();
-                // Older bookings stored only the start and location; establish the expanded baseline.
                 if (e != null && !e.status().equals("ARCHIVED") && (e.starts() + " " + e.location()).equals(r.eventVersion))
                     r.eventVersion = version;
                 if (!version.equals(r.eventVersion)) {

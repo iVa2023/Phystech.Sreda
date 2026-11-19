@@ -67,7 +67,6 @@ public final class Marketplace {
         @JsonIgnore public UUID id, owner;
         @JsonIgnore public ListingStatus status;
         @JsonIgnore public Card card;
-        // Additional card fields also live here so existing goods columns stay authoritative.
         public Offer offer = Offer.SALE;
         public Terms terms = Terms.FREE;
         public BigDecimal rentAmount;

@@ -169,7 +169,8 @@ public final class DefaultHomeController implements HomeController {
 
     @Override
     public void prepare(User user) {
-        if (profiles.findByUserId(user.id()).isPresent()) {
+        AccountProfile existing = profiles.findByUserId(user.id()).orElse(null);
+        if (existing != null && !existing.fullName().isEmpty()) {
             return;
         }
         AccountProfile profile = accounts.initializeProfileOnRegistration(

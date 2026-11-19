@@ -14,7 +14,6 @@ import java.time.LocalDate;
 import java.util.*;
 import java.util.function.Function;
 
-/** One transaction covers both exchanged items, calendars and the participants' inboxes. */
 public final class MarketplaceRepository {
     private final DataSource source;
     private final ObjectMapper json;

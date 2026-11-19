@@ -19,8 +19,6 @@ import phystechsreda.model.GoodFilter;
 import phystechsreda.model.GoodListing;
 import phystechsreda.model.ListingStatus;
 import phystechsreda.model.PublicAccountView;
-import phystechsreda.model.TaskFilter;
-import phystechsreda.model.TaskListing;
 import phystechsreda.service.AccountService;
 import phystechsreda.service.ListingService;
 
@@ -96,29 +94,6 @@ public final class MarketplaceController {
                 case "7" -> {
                     listings.archiveEvent(userId, readId("ID события: "));
                     System.out.println("Событие перемещено в архив.");
-                }
-                default -> System.out.println("Неизвестная команда.");
-            }
-        });
-    }
-
-    public void openTasksMenu(UUID userId) {
-        String menu = """
-
-                Каталог заданий
-                1. Каталог и поиск заданий
-                2. Открыть карточку задания по ID
-                3. Редактировать открытое задание
-                4. Снять задание с публикации
-                Введите 0, чтобы вернуться назад.""";
-        runMenu(menu, command -> {
-            switch (command) {
-                case "1" -> searchTasks();
-                case "2" -> showTaskCard(userId, readId("ID задания: "));
-                case "3" -> editTask(userId);
-                case "4" -> {
-                    listings.cancelTask(userId, readId("ID задания: "));
-                    System.out.println("Задание снято с публикации.");
                 }
                 default -> System.out.println("Неизвестная команда.");
             }
@@ -243,52 +218,6 @@ public final class MarketplaceController {
         printAuthorSummary("Организатор", accounts.getAccountView(viewerId, event.organizerId()));
     }
 
-    private void searchTasks() {
-        String query = read("Поиск по словам (Enter — без фильтра): ");
-        String category = read("Категория (Enter — любая): ");
-        TaskListing.RewardKind rewardKind = readOptionalRewardKind();
-        printTaskList(listings.searchTasks(new TaskFilter(query, category, rewardKind)));
-    }
-
-    private void editTask(UUID userId) {
-        UUID id = readId("ID задания: ");
-        var d = listings.getTask(userId, id).details();
-        String title = readOrKeep("Название", d.title());
-        String description = readOrKeep("Описание", d.description());
-        String category = readOrKeep("Категория", d.category());
-        OffsetDateTime deadlineAt = readDateTimeOrKeep("Срок выполнения", d.deadlineAt());
-        String room = readOptionalStringOrKeep("Комната / корпус", d.room());
-        List<String> skills = parseCommaList(
-                readOrKeep("Навыки через запятую", String.join(", ", d.requiredSkills())));
-        BigDecimal minRating = readDecimalOrKeep("Минимальный рейтинг", d.minRating());
-        TaskListing.RewardKind rewardKind = readRewardKindOrKeep(d.rewardKind());
-        BigDecimal price = rewardKind == TaskListing.RewardKind.PAID
-                ? readDecimalOrKeep("Оплата в рублях", d.price()) : null;
-        String barter = rewardKind == TaskListing.RewardKind.BARTER
-                ? readOptionalStringOrKeep("Условия бартера", d.barterDescription()) : null;
-        listings.updateTask(userId, id, new TaskListing.Details(
-                title, description, category, deadlineAt, room, skills, minRating, rewardKind, price, barter));
-        System.out.println("Условия задания обновлены.");
-    }
-
-    private void showTaskCard(UUID viewerId, UUID taskId) {
-        TaskListing task = listings.getTask(viewerId, taskId);
-        var d = task.details();
-        System.out.println("Задание: " + d.title() + " [" + formatTaskStatus(task.status()) + "]");
-        System.out.println("ID: " + task.id());
-        System.out.println("Категория: " + d.category() + " | Срок: " + formatDateTime(d.deadlineAt()));
-        System.out.println("Вознаграждение: " + formatReward(d));
-        if (d.room() != null) {
-            System.out.println("Локация: " + d.room());
-        }
-        if (!d.requiredSkills().isEmpty()) {
-            System.out.println("Навыки: " + String.join(", ", d.requiredSkills()));
-        }
-        System.out.println("Порог рейтинга: " + (d.minRating() == null ? "Нет" : d.minRating()));
-        System.out.println("Описание: " + d.description());
-        printAuthorSummary("Заказчик", accounts.getAccountView(viewerId, task.customerId()));
-    }
-
     private static void printAuthorSummary(String label, PublicAccountView view) {
         String name = view.profile().fullName().isEmpty()
                 ? view.profile().userId().toString()
@@ -327,47 +256,11 @@ public final class MarketplaceController {
         }
     }
 
-    private static void printTaskList(List<TaskListing> items) {
-        if (items.isEmpty()) {
-            System.out.println("Задания не найдены.");
-            return;
-        }
-        for (TaskListing task : items) {
-            var d = task.details();
-            System.out.printf("  %s | [%s] %s | %s | до %s | %s%n",
-                    task.id(), formatTaskStatus(task.status()), d.title(),
-                    d.category(), formatDateTime(d.deadlineAt()), formatReward(d));
-        }
-    }
-
     private static String formatListingStatus(ListingStatus status) {
         return switch (status) {
             case DRAFT -> "Черновик";
             case PUBLISHED -> "Опубликовано";
             case ARCHIVED -> "В архиве";
-        };
-    }
-
-    private static String formatTaskStatus(TaskListing.Status status) {
-        return switch (status) {
-            case OPEN -> "Открыто";
-            case REOPENED -> "Открыто снова";
-            case IN_PROGRESS -> "В работе";
-            case IN_REVIEW -> "На проверке";
-            case REWORK -> "На доработке";
-            case DISPUTED -> "Спор";
-            case COMPLETED -> "Завершено";
-            case CANCELLED -> "Отменено";
-        };
-    }
-
-    private static String formatReward(TaskListing.Details details) {
-        return switch (details.rewardKind()) {
-            case PAID -> "Оплата: " + formatPrice(details.price(), "Договорная");
-            case BARTER -> details.barterDescription() == null
-                    ? "Бартер"
-                    : "Бартер: " + details.barterDescription();
-            case FREE -> "Бесплатно";
         };
     }
 
@@ -380,36 +273,6 @@ public final class MarketplaceController {
 
     private static String formatDateTime(OffsetDateTime dateTime) {
         return dateTime.atZoneSameInstant(ZoneId.systemDefault()).format(DATE_TIME_FORMAT);
-    }
-
-    private static List<String> parseCommaList(String line) {
-        if (line.isBlank()) {
-            return List.of();
-        }
-        return Arrays.stream(line.split(","))
-                .map(String::strip)
-                .filter(item -> !item.isEmpty())
-                .toList();
-    }
-
-    private TaskListing.RewardKind readOptionalRewardKind() {
-        System.out.println("Тип вознаграждения — " + Arrays.toString(TaskListing.RewardKind.values()));
-        String raw = read("Вариант (Enter — любой): ");
-        return raw.isEmpty() ? null : parseRewardKind(raw);
-    }
-
-    private TaskListing.RewardKind readRewardKindOrKeep(TaskListing.RewardKind current) {
-        System.out.println("Тип вознаграждения — " + Arrays.toString(TaskListing.RewardKind.values()));
-        String raw = read("Вариант [" + current + "] (Enter — оставить): ");
-        return raw.isEmpty() ? current : parseRewardKind(raw);
-    }
-
-    private static TaskListing.RewardKind parseRewardKind(String raw) {
-        try {
-            return TaskListing.RewardKind.valueOf(raw.toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Выберите один из вариантов: PAID, BARTER, FREE.");
-        }
     }
 
     private String readOrKeep(String label, String current) {

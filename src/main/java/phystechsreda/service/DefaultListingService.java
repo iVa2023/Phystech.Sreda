@@ -16,8 +16,6 @@ import phystechsreda.model.GoodFilter;
 import phystechsreda.model.GoodListing;
 import phystechsreda.model.ListingStatus;
 import phystechsreda.model.RestrictionType;
-import phystechsreda.model.TaskFilter;
-import phystechsreda.model.TaskListing;
 import phystechsreda.model.UserRole;
 import phystechsreda.repository.AccountRepository;
 import phystechsreda.repository.ListingRepository;
@@ -29,31 +27,26 @@ public final class DefaultListingService implements ListingService {
     private static final int MAX_CONDITION_LENGTH = 30;
     private static final int MAX_LOCATION_LENGTH = 250;
     private static final BigDecimal MAX_PRICE = new BigDecimal("9999999999.99");
-    private static final BigDecimal MAX_RATING = new BigDecimal("5.00");
 
     private final PublishableListingRepository<GoodListing, GoodListing.Details> goods;
     private final PublishableListingRepository<EventListing, EventListing.Details> events;
-    private final ListingRepository<TaskListing, TaskListing.Details> tasks;
     private final AccountRepository accounts;
     private final Clock clock;
 
     public DefaultListingService(
             PublishableListingRepository<GoodListing, GoodListing.Details> goods,
             PublishableListingRepository<EventListing, EventListing.Details> events,
-            ListingRepository<TaskListing, TaskListing.Details> tasks,
             AccountRepository accounts) {
-        this(goods, events, tasks, accounts, Clock.systemDefaultZone());
+        this(goods, events, accounts, Clock.systemDefaultZone());
     }
 
     public DefaultListingService(
             PublishableListingRepository<GoodListing, GoodListing.Details> goods,
             PublishableListingRepository<EventListing, EventListing.Details> events,
-            ListingRepository<TaskListing, TaskListing.Details> tasks,
             AccountRepository accounts,
             Clock clock) {
         this.goods = Objects.requireNonNull(goods);
         this.events = Objects.requireNonNull(events);
-        this.tasks = Objects.requireNonNull(tasks);
         this.accounts = Objects.requireNonNull(accounts);
         this.clock = Objects.requireNonNull(clock);
     }
@@ -221,73 +214,6 @@ public final class DefaultListingService implements ListingService {
         return event;
     }
 
-    @Override
-    public TaskListing createTask(UUID customerId, TaskListing.Details details) {
-        requireCanPublish(customerId, true, false);
-        return tasks.create(customerId, validateTaskDetails(details));
-    }
-
-    @Override
-    public TaskListing updateTask(UUID customerId, UUID taskId, TaskListing.Details details) {
-        requireCanPublish(customerId, true, false);
-        TaskListing existing = findTaskOrThrow(taskId);
-        if (!existing.customerId().equals(customerId)) {
-            throw new IllegalStateException("Изменять можно только собственные задания.");
-        }
-        if (!isOpenTask(existing)) {
-            throw new IllegalStateException(
-                    "Изменить условия можно только у открытого задания до выбора исполнителя.");
-        }
-        return tasks.update(taskId, customerId, validateTaskDetails(details))
-                .orElseThrow(() -> new IllegalStateException("Не удалось обновить задание."));
-    }
-
-    @Override
-    public void cancelTask(UUID customerId, UUID taskId) {
-        TaskListing existing = findTaskOrThrow(taskId);
-        if (!existing.customerId().equals(customerId)) {
-            throw new IllegalStateException("Снять с публикации можно только собственное задание.");
-        }
-        if (!isOpenTask(existing)) {
-            throw new IllegalStateException(
-                    "Прямая отмена недоступна: исполнитель уже выбран или задание закрыто.");
-        }
-        if (!tasks.withdraw(taskId, customerId)) {
-            throw new IllegalStateException("Не удалось снять задание с публикации.");
-        }
-    }
-
-    @Override
-    public List<TaskListing> findMyTasks(UUID customerId) {
-        Objects.requireNonNull(customerId, "customerId is null");
-        return tasks.findByAuthor(customerId);
-    }
-
-    @Override
-    public List<TaskListing> searchTasks(TaskFilter filter) {
-        TaskFilter criteria = (filter == null) ? TaskFilter.all() : filter;
-        return loadAllVisible(tasks).stream()
-                .filter(task -> matchesQuery(criteria.query(),
-                        task.details().title(), task.details().description(),
-                        task.details().category(), String.join(" ", task.details().requiredSkills())))
-                .filter(task -> matchesExactIgnoreCase(criteria.category(), task.details().category()))
-                .filter(task -> criteria.rewardKind() == null
-                        || task.details().rewardKind() == criteria.rewardKind())
-                .toList();
-    }
-
-    @Override
-    public TaskListing getTask(UUID viewerId, UUID taskId) {
-        TaskListing task = findTaskOrThrow(taskId);
-        if (!isOpenTask(task)
-                && !task.customerId().equals(viewerId)
-                && !Objects.equals(task.assigneeId(), viewerId)
-                && !isModeratorOrAdmin(viewerId)) {
-            throw new IllegalStateException("Это задание недоступно для просмотра.");
-        }
-        return task;
-    }
-
     private void requireCanPublish(UUID userId, boolean requireContact, boolean organizingEvent) {
         Objects.requireNonNull(userId, "userId is null");
         AccountProfile profile = accounts.findByUserId(userId)
@@ -334,12 +260,6 @@ public final class DefaultListingService implements ListingService {
                 .orElseThrow(() -> new IllegalArgumentException("Событие не найдено."));
     }
 
-    private TaskListing findTaskOrThrow(UUID taskId) {
-        Objects.requireNonNull(taskId, "taskId is null");
-        return tasks.findById(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Задание не найдено."));
-    }
-
     private GoodListing.Details validateGoodDetails(GoodListing.Details details) {
         if (details == null) {
             throw new IllegalArgumentException("Данные вещи не указаны.");
@@ -373,54 +293,6 @@ public final class DefaultListingService implements ListingService {
         }
         BigDecimal price = validatePrice(details.price(), false);
         return new EventListing.Details(title, description, category, location, startsAt, endsAt, price);
-    }
-
-    private TaskListing.Details validateTaskDetails(TaskListing.Details details) {
-        if (details == null) {
-            throw new IllegalArgumentException("Данные задания не указаны.");
-        }
-        String title = requireBoundedText(details.title(), "Название", MAX_TITLE_LENGTH);
-        String description = requireText(details.description(), "Описание");
-        String category = requireText(details.category(), "Категория");
-        OffsetDateTime deadlineAt = details.deadlineAt();
-        if (deadlineAt == null || !deadlineAt.isAfter(OffsetDateTime.now(clock))) {
-            throw new IllegalArgumentException("Срок выполнения должен быть указан в будущем.");
-        }
-        String room = blankToNull(details.room());
-        List<String> skills = normalizeSkills(details.requiredSkills());
-        BigDecimal minRating = validateMinRating(details.minRating());
-        TaskListing.RewardKind rewardKind = details.rewardKind();
-        if (rewardKind == null) {
-            throw new IllegalArgumentException("Выберите тип вознаграждения.");
-        }
-
-        BigDecimal price = null;
-        String barterDescription = blankToNull(details.barterDescription());
-        switch (rewardKind) {
-            case PAID -> {
-                if (barterDescription != null) {
-                    throw new IllegalArgumentException(
-                            "Для оплачиваемого задания описание бартера не указывается.");
-                }
-                price = validatePrice(details.price(), true);
-            }
-            case BARTER -> {
-                if (details.price() != null) {
-                    throw new IllegalArgumentException("Для бартера денежная цена не указывается.");
-                }
-                price = null;
-            }
-            case FREE -> {
-                if (details.price() != null || barterDescription != null) {
-                    throw new IllegalArgumentException(
-                            "Для бесплатного задания цена и условия бартера не указываются.");
-                }
-                price = null;
-            }
-        }
-        return new TaskListing.Details(
-                title, description, category, deadlineAt, room, skills,
-                minRating, rewardKind, price, barterDescription);
     }
 
     private static String requireText(String value, String fieldName) {
@@ -458,39 +330,8 @@ public final class DefaultListingService implements ListingService {
         return price;
     }
 
-    private static BigDecimal validateMinRating(BigDecimal minRating) {
-        if (minRating == null) {
-            return null;
-        }
-        if (minRating.compareTo(BigDecimal.ONE) < 0 || minRating.compareTo(MAX_RATING) > 0) {
-            throw new IllegalArgumentException("Порог рейтинга должен быть от 1.00 до 5.00.");
-        }
-        if (minRating.stripTrailingZeros().scale() > 2) {
-            throw new IllegalArgumentException("Порог рейтинга указывается с точностью до 2 знаков.");
-        }
-        return minRating;
-    }
-
-    private static List<String> normalizeSkills(List<String> rawSkills) {
-        if (rawSkills == null || rawSkills.isEmpty()) {
-            return List.of();
-        }
-        var unique = new LinkedHashSet<String>();
-        for (String skill : rawSkills) {
-            if (skill != null && !skill.isBlank()) {
-                unique.add(skill.strip());
-            }
-        }
-        return List.copyOf(unique);
-    }
-
     private static String blankToNull(String value) {
         return (value == null || value.isBlank()) ? null : value.strip();
-    }
-
-    private static boolean isOpenTask(TaskListing task) {
-        return task.status() == TaskListing.Status.OPEN
-                || task.status() == TaskListing.Status.REOPENED;
     }
 
     private static <T> List<T> loadAllVisible(ListingRepository<T, ?> repository) {

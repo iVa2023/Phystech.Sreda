@@ -15,7 +15,6 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Point GOODS_TEST_URL at a disposable database initialized with db/schema.sql. */
 @EnabledIfEnvironmentVariable(named="GOODS_TEST_URL",matches=".+")
 class GoodsPostgresTest {
     @Test void concurrentAcceptsAndReload() throws Exception {

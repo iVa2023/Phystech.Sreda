@@ -85,6 +85,7 @@ public final class GoodsController {
             display(run(user,s -> s.request(item,Action.RENT,dates,null,event)));
         } catch (Back e) { System.out.println("Действие отменено."); }
         catch (DateTimeException e) { System.out.println("Введите даты в формате ГГГГ-ММ-ДД."); }
+        catch (IllegalArgumentException | IllegalStateException e) { System.out.println(e.getMessage()); }
     }
     private void display(Object value) {
         if (value instanceof Collection<?> rows) {
@@ -95,7 +96,6 @@ public final class GoodsController {
     private static Function<GoodsCatalog,Object> change(Consumer<GoodsCatalog> mutate) {
         return s -> { mutate.accept(s); return "Сохранено."; };
     }
-    // Gather all console input before opening a database transaction.
     private Function<GoodsCatalog,Object> command(String cmd) {
         return switch (cmd.toLowerCase(Locale.ROOT)) {
             case "1" -> {
@@ -137,14 +137,14 @@ public final class GoodsController {
             case "25" -> {
                 UUID id = request(); int stars = number("Оценка участника 1–5: ");
                 String comment = read("Комментарий: "), n = read("Оценка самой вещи 1–5 (арендатор, иначе пусто): ");
-                Integer itemStars = n.isEmpty() ? null : Integer.valueOf(n);
+                Integer itemStars = n.isEmpty() ? null : toInt(n);
                 String note = itemStars == null ? "" : read("Отзыв о вещи: ");
                 yield change(s -> s.review(id,stars,comment,itemStars,note));
             }
             case "26" -> {
                 UUID item = optionalId("ID вещи (жалоба на задание — пусто): ");
                 String target = read("ID сделки/задания (для жалобы на вещь — пусто): ");
-                UUID subject = target.isEmpty() ? item : UUID.fromString(target);
+                UUID subject = target.isEmpty() ? item : toId(target);
                 String reason = read("Причина: ");
                 yield s -> s.complaint(item,subject,reason);
             }
@@ -193,7 +193,12 @@ public final class GoodsController {
     }
     private <E extends Enum<E>> E option(String name, Class<E> type, boolean optional) {
         String v = read(name + " " + Arrays.toString(type.getEnumConstants()) + (optional ? " (можно пусто)" : "") + ": ");
-        return optional && v.isEmpty() ? null : Enum.valueOf(type,v.toUpperCase(Locale.ROOT));
+        if (optional && v.isEmpty()) return null;
+        try {
+            return Enum.valueOf(type,v.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Выберите одно из значений в квадратных скобках.");
+        }
     }
     private boolean yes(String label) {
         return switch (read(label + " (да/нет): ").toLowerCase(Locale.ROOT)) {
@@ -202,18 +207,43 @@ public final class GoodsController {
     }
     private BigDecimal amount(String label) {
         String v = read(label);
-        return v.isEmpty() ? null : new BigDecimal(v.replace(',','.'));
+        if (v.isEmpty()) return null;
+        try {
+            return new BigDecimal(v.replace(',','.'));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Введите число, например: 300");
+        }
     }
     private Period optionalPeriod() { return yes("Указать даты?") ? period() : null; }
     private Period period() { return new Period(date("С даты"),date("По дату включительно")); }
-    private LocalDate date(String label) { return LocalDate.parse(read(label + " (ГГГГ-ММ-ДД): ")); }
-    private int number(String label) { return Integer.parseInt(read(label)); }
+    private LocalDate date(String label) {
+        try {
+            return LocalDate.parse(read(label + " (ГГГГ-ММ-ДД): "));
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException("Введите дату в виде ГГГГ-ММ-ДД, например: 2026-12-01");
+        }
+    }
+    private int number(String label) { return toInt(read(label)); }
+    private int toInt(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Введите целое число.");
+        }
+    }
+    private UUID toId(String value) {
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Некорректный ID. Скопируйте его из списка.");
+        }
+    }
     private UUID request() { return id("ID заявки"); }
     private UUID item() { return id("ID вещи"); }
-    private UUID id(String label) { return UUID.fromString(read(label + ": ")); }
+    private UUID id(String label) { return toId(read(label + ": ")); }
     private UUID optionalId(String prompt) {
         String value = read(prompt);
-        return value.isEmpty() ? null : UUID.fromString(value);
+        return value.isEmpty() ? null : toId(value);
     }
     private String read(String prompt) {
         System.out.print(prompt);

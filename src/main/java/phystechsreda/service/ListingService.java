@@ -6,8 +6,6 @@ import phystechsreda.model.EventFilter;
 import phystechsreda.model.EventListing;
 import phystechsreda.model.GoodFilter;
 import phystechsreda.model.GoodListing;
-import phystechsreda.model.TaskFilter;
-import phystechsreda.model.TaskListing;
 
 public interface ListingService {
     GoodListing createGood(UUID sellerId, GoodListing.Details details);
@@ -38,15 +36,4 @@ public interface ListingService {
 
     EventListing getEvent(UUID viewerId, UUID eventId);
 
-    TaskListing createTask(UUID customerId, TaskListing.Details details);
-
-    TaskListing updateTask(UUID customerId, UUID taskId, TaskListing.Details details);
-
-    void cancelTask(UUID customerId, UUID taskId);
-
-    List<TaskListing> findMyTasks(UUID customerId);
-
-    List<TaskListing> searchTasks(TaskFilter filter);
-
-    TaskListing getTask(UUID viewerId, UUID taskId);
 }

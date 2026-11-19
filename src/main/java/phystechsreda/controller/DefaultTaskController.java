@@ -22,15 +22,12 @@ public class DefaultTaskController implements TaskController {
     private static final DateTimeFormatter OUTPUT_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
     private final TaskService taskService;
-    private final Section catalog;
     private final Screen screen;
 
-    public DefaultTaskController(TaskService taskService, Section catalog, Screen screen) {
+    public DefaultTaskController(TaskService taskService, Screen screen) {
         if (taskService == null) throw new NullPointerException("Принят null в качестве сервиса заданий!");
-        if (catalog == null) throw new NullPointerException("Принят null в качестве каталога заданий!");
         if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         this.taskService = taskService;
-        this.catalog = catalog;
         this.screen = screen;
     }
 
@@ -38,15 +35,11 @@ public class DefaultTaskController implements TaskController {
     public void open(User user) {
         while (true) {
             screen.open("Задания");
-            int choice = screen.menu("Назад",
-                    "Опубликовать задание",
-                    "Мои задания",
-                    "Каталог заданий: поиск, изменение, снятие");
+            int choice = screen.menu("Назад", "Опубликовать задание", "Мои задания");
             if (choice == 0) return;
             try {
                 if (choice == 1) publish(user);
                 if (choice == 2) showMyTasks(user);
-                if (choice == 3) catalog.open(user);
             } catch (IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
@@ -264,7 +257,6 @@ public class DefaultTaskController implements TaskController {
             screen.line("  " + statusTitle(task.status()) + " | " + details.category() + " | "
                     + rewardTitle(details.rewardKind(), details.price(), details.barterDescription())
                     + " | до " + deadline);
-            screen.line("  ID: " + task.id());
         }
         screen.pause();
     }

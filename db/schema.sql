@@ -1,6 +1,5 @@
 BEGIN;
 \if :{?upgrade_goods}
--- Existing dev database: apply only the marketplace extension below.
 \else
 
 CREATE TYPE public.listing_status AS ENUM ('DRAFT', 'PUBLISHED', 'ARCHIVED');
@@ -81,8 +80,6 @@ CREATE TABLE public.tasks (
     completed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    -- Keep one-to-many task records inside tasks to satisfy the four-table scope.
-    -- The service owns validation, permissions and atomic updates of these arrays.
     applications JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(applications) = 'array'),
     invitations JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(invitations) = 'array'),
     reviews JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(reviews) = 'array'),

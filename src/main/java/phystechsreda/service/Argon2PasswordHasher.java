@@ -13,7 +13,6 @@ public class Argon2PasswordHasher implements PasswordHasher {
         if (password == null) {
             throw new IllegalArgumentException("Password cannot be null");
         }
-        // 3 iterations, 65536 KB memory, 1 thread
         return argon2.hash(3, 65536, 1, password.toCharArray());
     }
 

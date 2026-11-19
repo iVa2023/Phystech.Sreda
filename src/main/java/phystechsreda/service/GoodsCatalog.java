@@ -7,7 +7,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
 
-/** Catalogue, personal views and discovery actions for the signed-in user. */
 public final class GoodsCatalog extends GoodsService {
     public GoodsCatalog(Marketplace market, UUID actor, boolean moderator, boolean publish, boolean apply, Clock clock) {
         super(market,actor,moderator,publish,apply,clock);

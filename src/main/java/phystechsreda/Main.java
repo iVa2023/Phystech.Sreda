@@ -79,22 +79,18 @@ public class Main {
         var profiles = new InMemoryAccountRepository();
         var accountService = new DefaultAccountService(profiles, new InMemoryReviewRepository(), dealChecker);
         ListingService listingService = new DefaultListingService(
-                goodsRepository, eventsRepository, tasksRepository, profiles);
+                goodsRepository, eventsRepository, profiles);
         TaskService taskService = new DefaultTaskService(tasksRepository, profiles);
 
         String configuredModerator = env("ACCOUNT_MODERATOR_ID", "").strip();
         UUID moderatorId = configuredModerator.isEmpty() ? null : UUID.fromString(configuredModerator);
-        MarketplaceRepository marketplace = source == null ? null : new MarketplaceRepository(source);
+        MarketplaceRepository marketplace = openMarketplace(source, screen);
         GoodsController goods = marketplace == null ? null : new GoodsController(scanner, marketplace, profiles);
         MarketplaceController listings = new MarketplaceController(listingService, accountService, scanner);
 
         HomeController homeController = new DefaultHomeController(
                 accountService, profiles, repository, emailVerifier, screen, moderatorId, goods);
-        Section taskCatalog = user -> {
-            screen.open("Задания / Каталог");
-            listings.openTasksMenu(user.id());
-        };
-        TaskController taskController = new DefaultTaskController(taskService, taskCatalog, screen);
+        TaskController taskController = new DefaultTaskController(taskService, screen);
         Section eventsSection = user -> {
             screen.open("События");
             listings.openEventsMenu(user.id());
@@ -102,7 +98,7 @@ public class Main {
         Section goodsSection;
         Section equipmentSection;
         if (goods == null) {
-            goodsSection = user -> screen.notice("Барахолка работает только с базой данных.");
+            goodsSection = user -> screen.notice("Барахолка недоступна: нужна запущенная и обновлённая база данных.");
             equipmentSection = goodsSection;
         } else {
             goodsSection = user -> {
@@ -130,7 +126,7 @@ public class Main {
                         new GoodsService(m, null, false, false, false, Clock.systemDefaultZone()).tick();
                         return null;
                     });
-                } catch (IllegalStateException e) {
+                } catch (RuntimeException e) {
                     System.err.println(e.getMessage());
                 }
             }, 0, 1, TimeUnit.MINUTES);
@@ -139,6 +135,20 @@ public class Main {
             } finally {
                 timer.shutdownNow();
             }
+        }
+    }
+
+    private MarketplaceRepository openMarketplace(DataSource source, Screen screen) {
+        if (source == null) {
+            return null;
+        }
+        MarketplaceRepository marketplace = new MarketplaceRepository(source);
+        try {
+            marketplace.transact(state -> null);
+            return marketplace;
+        } catch (IllegalStateException e) {
+            screen.notice("Барахолка недоступна: обновите базу данных, как описано в README.");
+            return null;
         }
     }
 
