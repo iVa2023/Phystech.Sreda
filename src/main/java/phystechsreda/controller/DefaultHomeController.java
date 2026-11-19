@@ -27,16 +27,24 @@ public final class DefaultHomeController implements HomeController {
     private final EmailVerifier emailVerifier;
     private final Scanner scanner;
     private final UUID moderatorId;
+    private final GoodsController goods;
 
     public DefaultHomeController(AccountService accounts, AccountRepository profiles,
                                  UserRepository users, EmailVerifier emailVerifier,
                                  Scanner scanner, UUID moderatorId) {
+        this(accounts, profiles, users, emailVerifier, scanner, moderatorId, null);
+    }
+
+    public DefaultHomeController(AccountService accounts, AccountRepository profiles,
+                                 UserRepository users, EmailVerifier emailVerifier,
+                                 Scanner scanner, UUID moderatorId, GoodsController goods) {
         this.accounts = Objects.requireNonNull(accounts);
         this.profiles = Objects.requireNonNull(profiles);
         this.users = Objects.requireNonNull(users);
         this.emailVerifier = Objects.requireNonNull(emailVerifier);
         this.scanner = Objects.requireNonNull(scanner);
         this.moderatorId = moderatorId;
+        this.goods = goods;
     }
 
     @Override
@@ -111,6 +119,11 @@ public final class DefaultHomeController implements HomeController {
             case "13" -> updateStanding(userId);
             case "14" -> updateRoles(userId);
             case "15" -> adjustTokens(userId);
+            case "16", "17" -> {
+                if (goods == null) System.out.println("Для барахолки запустите PostgreSQL и перезапустите приложение.");
+                else if (command.equals("16")) goods.open(userId);
+                else goods.fromEvent(userId);
+            }
             default -> System.out.println("Неизвестная команда.");
         }
     }
@@ -135,6 +148,7 @@ public final class DefaultHomeController implements HomeController {
         System.out.println("Профиль: " + profile.fullName());
         System.out.println("Навыки: " + profile.skills() + " " + profile.skillsDescription());
         System.out.println("Общий рейтинг: " + view.compositeRatingDisplay());
+        if (goods != null) System.out.println(goods.reputation(viewerId,targetId));
         view.visibleContactInfo().ifPresent(contact ->
                 System.out.printf("Контакты: Telegram %s, телефон %s%n",
                         contact.telegramHandle(), contact.phoneNumber()));
@@ -251,6 +265,7 @@ public final class DefaultHomeController implements HomeController {
         if (moderator) {
             System.out.println("15. Изменить токены доверия");
         }
+        System.out.println("16. Барахолка\n17. Мои события — забронировать оборудование");
         System.out.println("Введите esc, чтобы выйти из аккаунта или отменить текущее действие.");
     }
 

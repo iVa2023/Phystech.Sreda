@@ -10,6 +10,12 @@ import phystechsreda.controller.ConsoleController;
 import phystechsreda.controller.DefaultConsoleController;
 import phystechsreda.controller.DefaultHomeController;
 import phystechsreda.controller.HomeController;
+import phystechsreda.controller.GoodsController;
+import phystechsreda.repository.MarketplaceRepository;
+import phystechsreda.service.GoodsService;
+import java.time.Clock;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import phystechsreda.repository.Database;
 import phystechsreda.repository.DealConfirmationChecker;
 import phystechsreda.repository.InMemoryAccountRepository;
@@ -44,11 +50,29 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
         String configuredModerator = env("ACCOUNT_MODERATOR_ID", "").strip();
         UUID moderatorId = configuredModerator.isEmpty() ? null : UUID.fromString(configuredModerator);
+        var marketplace = source == null ? null : new MarketplaceRepository(source);
+        var goods = marketplace == null ? null : new GoodsController(scanner, marketplace, profiles);
         HomeController homeController = new DefaultHomeController(
-                accountService, profiles, repository, emailVerifier, scanner, moderatorId);
+                accountService, profiles, repository, emailVerifier, scanner, moderatorId, goods);
         ConsoleController controller = new DefaultConsoleController(authService, homeController, scanner);
 
-        controller.run();
+        try (var timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory())) {
+            if (marketplace != null) timer.scheduleWithFixedDelay(() -> {
+                try {
+                    marketplace.transact(m -> {
+                        new GoodsService(m, null, false, false, false, Clock.systemDefaultZone()).tick();
+                        return null;
+                    });
+                } catch (IllegalStateException e) {
+                    System.err.println(e.getMessage());
+                }
+            }, 0, 1, TimeUnit.MINUTES);
+            try {
+                controller.run();
+            } finally {
+                timer.shutdownNow();
+            }
+        }
     }
 
     private DataSource connectToDatabase() {
