@@ -44,6 +44,14 @@ public class JdbcUserRepository implements UserRepository {
     }
 
     @Override
+    public Optional<StoredUser> findById(UUID id) {
+        if (id == null) {
+            throw new IllegalArgumentException("id is null");
+        }
+        return findOne("SELECT * FROM users WHERE id = ?", id);
+    }
+
+    @Override
     public StoredUser insert(StoredUser storedUser) throws AuthException {
         if (storedUser == null) {
             throw new IllegalArgumentException("user is null");
@@ -89,10 +97,10 @@ public class JdbcUserRepository implements UserRepository {
         }
     }
 
-    private Optional<StoredUser> findOne(String sql, String value) {
+    private Optional<StoredUser> findOne(String sql, Object value) {
         try (Connection connection = source.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, value);
+            statement.setObject(1, value);
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
                     return Optional.empty();

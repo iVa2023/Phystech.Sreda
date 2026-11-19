@@ -115,10 +115,8 @@ class GoodsServiceTest {
         assertTrue(as(owner).wantedList().isEmpty());
         as(owner).calendar(i,period(1,2),true);
         assertThrows(IllegalArgumentException.class, () -> rent(i,renter,2,3));
-        var f = new GoodsCatalog.Filter("проек",Offer.RENT,"Техника",Terms.DEPOSIT,BigDecimal.TEN,"1","2",period(2,3));
-        assertTrue(as(renter).search(f).isEmpty());
         as(owner).calendar(i,period(1,2),false);
-        assertEquals(1,as(renter).search(f).size());
+        assertEquals(1,as(renter).catalog().size());
         UUID event = UUID.randomUUID();
         m.events.put(event,new Event(renter,"PUBLISHED","понедельник","12:00","зал"));
         UUID r = as(renter).request(i,Action.RENT,period(2,3),null,event);

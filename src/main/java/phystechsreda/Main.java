@@ -11,29 +11,26 @@ import javax.sql.DataSource;
 
 import phystechsreda.controller.ConsoleController;
 import phystechsreda.controller.DefaultConsoleController;
+import phystechsreda.controller.DefaultEventController;
 import phystechsreda.controller.DefaultHomeController;
 import phystechsreda.controller.DefaultTaskController;
 import phystechsreda.controller.GoodsController;
 import phystechsreda.controller.HomeController;
-import phystechsreda.controller.MarketplaceController;
 import phystechsreda.controller.Screen;
 import phystechsreda.controller.Section;
 import phystechsreda.controller.TaskController;
 import phystechsreda.model.EventListing;
-import phystechsreda.model.GoodListing;
 import phystechsreda.model.TaskListing;
 import phystechsreda.repository.Database;
 import phystechsreda.repository.DealConfirmationChecker;
 import phystechsreda.repository.InMemoryAccountRepository;
 import phystechsreda.repository.InMemoryDealConfirmationChecker;
 import phystechsreda.repository.InMemoryEventsRepository;
-import phystechsreda.repository.InMemoryGoodsRepository;
 import phystechsreda.repository.InMemoryReviewRepository;
 import phystechsreda.repository.InMemoryTasksRepository;
 import phystechsreda.repository.InMemoryUserRepository;
 import phystechsreda.repository.JdbcDealConfirmationChecker;
 import phystechsreda.repository.JdbcEventsRepository;
-import phystechsreda.repository.JdbcGoodsRepository;
 import phystechsreda.repository.JdbcTasksRepository;
 import phystechsreda.repository.JdbcUserRepository;
 import phystechsreda.repository.ListingRepository;
@@ -44,11 +41,11 @@ import phystechsreda.service.Argon2PasswordHasher;
 import phystechsreda.service.AuthService;
 import phystechsreda.service.DefaultAccountService;
 import phystechsreda.service.DefaultAuthService;
-import phystechsreda.service.DefaultListingService;
+import phystechsreda.service.DefaultEventService;
 import phystechsreda.service.DefaultTaskService;
 import phystechsreda.service.EmailVerifier;
+import phystechsreda.service.EventService;
 import phystechsreda.service.GoodsService;
-import phystechsreda.service.ListingService;
 import phystechsreda.service.PasswordHasher;
 import phystechsreda.service.StubEmailVerifier;
 import phystechsreda.service.TaskService;
@@ -66,8 +63,6 @@ public class Main {
                 ? new InMemoryUserRepository() : new JdbcUserRepository(source);
         DealConfirmationChecker dealChecker = source == null
                 ? new InMemoryDealConfirmationChecker() : new JdbcDealConfirmationChecker(source);
-        PublishableListingRepository<GoodListing, GoodListing.Details> goodsRepository = source == null
-                ? new InMemoryGoodsRepository() : new JdbcGoodsRepository(source);
         PublishableListingRepository<EventListing, EventListing.Details> eventsRepository = source == null
                 ? new InMemoryEventsRepository() : new JdbcEventsRepository(source);
         ListingRepository<TaskListing, TaskListing.Details> tasksRepository = source == null
@@ -78,44 +73,25 @@ public class Main {
         AuthService authService = new DefaultAuthService(repository, passwordHasher, emailVerifier);
         var profiles = new InMemoryAccountRepository();
         var accountService = new DefaultAccountService(profiles, new InMemoryReviewRepository(), dealChecker);
-        ListingService listingService = new DefaultListingService(
-                goodsRepository, eventsRepository, profiles);
+        EventService eventService = new DefaultEventService(eventsRepository, profiles);
         TaskService taskService = new DefaultTaskService(tasksRepository, profiles);
 
         String configuredModerator = env("ACCOUNT_MODERATOR_ID", "").strip();
         UUID moderatorId = configuredModerator.isEmpty() ? null : UUID.fromString(configuredModerator);
         MarketplaceRepository marketplace = openMarketplace(source, screen);
-        GoodsController goods = marketplace == null ? null : new GoodsController(scanner, marketplace, profiles);
-        MarketplaceController listings = new MarketplaceController(listingService, accountService, scanner);
+        GoodsController goods = marketplace == null ? null : new GoodsController(screen, marketplace, profiles);
 
         HomeController homeController = new DefaultHomeController(
                 accountService, profiles, repository, emailVerifier, screen, moderatorId, goods);
         TaskController taskController = new DefaultTaskController(taskService, screen);
-        Section eventsSection = user -> {
-            screen.open("События");
-            listings.openEventsMenu(user.id());
-        };
-        Section goodsSection;
-        Section equipmentSection;
+        Section eventsSection = new DefaultEventController(eventService, repository, goods, screen);
+        Section goodsSection = goods;
         if (goods == null) {
             goodsSection = user -> screen.notice("Барахолка недоступна: нужна запущенная и обновлённая база данных.");
-            equipmentSection = goodsSection;
-        } else {
-            goodsSection = user -> {
-                screen.open("Барахолка");
-                goods.open(user.id());
-            };
-            equipmentSection = user -> {
-                screen.open("Оборудование для моего события");
-                goods.fromEvent(user.id());
-                screen.pause();
-            };
         }
 
-        String[] sectionTitles = {
-                "Личный кабинет", "Задания", "Барахолка", "События", "Оборудование для моего события"};
-        Section[] sections = {
-                homeController::open, taskController::open, goodsSection, eventsSection, equipmentSection};
+        String[] sectionTitles = {"Личный кабинет", "Задания", "Барахолка", "События"};
+        Section[] sections = {homeController::open, taskController::open, goodsSection, eventsSection};
         ConsoleController controller = new DefaultConsoleController(
                 authService, homeController, sectionTitles, sections, screen);
 

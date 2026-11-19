@@ -3,13 +3,8 @@ package phystechsreda.service;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import phystechsreda.model.Marketplace.*;
-import phystechsreda.controller.DefaultHomeController;
-import phystechsreda.controller.GoodsController;
-import phystechsreda.controller.Screen;
-import phystechsreda.model.School;
-import phystechsreda.model.User;
 import phystechsreda.repository.*;
-import java.util.Scanner;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -33,17 +28,14 @@ class GoodsPostgresTest {
         }
         try {
             var repo = new MarketplaceRepository(source);
-            var input = new Scanner(String.join("\n","3","Книга","Новая","Книги","Новая","book.png",
-                    "SALE","1","2","1","101","0","esc"));
-            var accounts = new InMemoryAccountRepository();
-            var service = new DefaultAccountService(accounts,new InMemoryReviewRepository(),new JdbcDealConfirmationChecker(source));
-            var home = new DefaultHomeController(service,accounts,new JdbcUserRepository(source),new StubEmailVerifier(),
-                    new Screen(input,false),null,null);
-            home.prepare(new User(seller,seller + "@phystech.edu","Test","+70000000001",School.LFI,1,true));
-            new GoodsController(input,repo,accounts).open(seller);
-            UUID item = repo.transact(m -> m.items.values().stream().filter(i -> i.owner.equals(seller))
-                    .findFirst().orElseThrow().id);
-            new GoodsController(new Scanner("5\n" + item + "\nesc"),repo,accounts).open(seller);
+            var card = new Card("Книга","Новая","Книги","Новая",Offer.SALE,Terms.FREE,null,
+                    BigDecimal.ONE,"book.png","2","1","101",0);
+            UUID item = repo.transact(m -> {
+                var catalog = new GoodsCatalog(m,seller,false,true,true,Clock.systemUTC());
+                UUID id = catalog.saveCard(null,card);
+                catalog.publish(id);
+                return id;
+            });
             UUID a = repo.transact(m -> new GoodsService(m,first,false,true,true,Clock.systemUTC())
                     .request(item,Action.BUY,null,null,null));
             UUID b = repo.transact(m -> new GoodsService(m,second,false,true,true,Clock.systemUTC())
@@ -73,8 +65,12 @@ class GoodsPostgresTest {
                 new GoodsService(m,first,true,true,true,Clock.systemUTC()).moderate(item,true,"Исправьте фото");
                 return null;
             });
-            new GoodsController(new Scanner(String.join("\n","36",item.toString(),"","updated.png","34",
-                    item.toString(),"esc")),repo,accounts).open(seller);
+            repo.transact(m -> {
+                var catalog = new GoodsCatalog(m,seller,false,true,true,Clock.systemUTC());
+                catalog.correctPresentation(item,"","updated.png");
+                catalog.resubmit(item);
+                return null;
+            });
             var corrected = new MarketplaceRepository(source).transact(m -> m.items.get(item));
             assertTrue(corrected.moderatorHidden && corrected.awaitingReview);
             assertEquals("updated.png",corrected.photo);

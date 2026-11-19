@@ -5,6 +5,7 @@ import phystechsreda.exception.AuthException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import phystechsreda.model.StoredUser;
 
 public class InMemoryUserRepository implements UserRepository {
@@ -25,6 +26,19 @@ public class InMemoryUserRepository implements UserRepository {
             throw new IllegalArgumentException("phone is null");
         }
         return Optional.ofNullable(usersByPhone.get(normalizedPhone));
+    }
+
+    @Override
+    public synchronized Optional<StoredUser> findById(UUID id) {
+        if (id == null) {
+            throw new IllegalArgumentException("id is null");
+        }
+        for (StoredUser user : usersByEmail.values()) {
+            if (user.user().id().equals(id)) {
+                return Optional.of(user);
+            }
+        }
+        return Optional.empty();
     }
 
     @Override

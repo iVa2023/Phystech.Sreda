@@ -11,29 +11,62 @@ public final class GoodsCatalog extends GoodsService {
     public GoodsCatalog(Marketplace market, UUID actor, boolean moderator, boolean publish, boolean apply, Clock clock) {
         super(market,actor,moderator,publish,apply,clock);
     }
-    public record Filter(String title, Offer offer, String category, Terms terms, BigDecimal maxPrice,
-                         String building, String floor, Period dates) {}
-    public List<String> search(Filter f) {
-        List<String> rows = new ArrayList<>();
+    public record Deal(Item item, Request request) {}
+
+    public List<Item> catalog() {
+        List<Item> rows = new ArrayList<>();
         for (Item i : market.items.values()) {
-            if (!visible(i) || !i.card.title().toLowerCase(Locale.ROOT).contains(f.title().toLowerCase(Locale.ROOT))) continue;
-            if (!f.category().isBlank() && !i.card.category().equalsIgnoreCase(f.category())) continue;
-            if (!f.building().isBlank() && !i.building.equalsIgnoreCase(f.building())) continue;
-            if (!f.floor().isBlank() && !i.floor.equals(f.floor())) continue;
-            boolean rent = i.offer != Offer.SALE && f.offer() != Offer.SALE;
-            boolean sale = i.offer != Offer.RENT && f.offer() != Offer.RENT;
-            if (f.offer() == Offer.BOTH && i.offer != Offer.BOTH) continue;
-            if (f.terms() != null || f.dates() != null) sale = false;
-            if (f.terms() != null && f.terms() != i.terms) rent = false;
-            if (f.maxPrice() != null) {
-                sale &= i.card.price() != null && i.card.price().compareTo(f.maxPrice()) <= 0;
-                rent &= i.rentAmount == null || i.rentAmount.compareTo(f.maxPrice()) <= 0;
-            }
-            if (f.dates() != null && !available(i,f.dates(),null)) rent = false;
-            if (rent || sale) rows.add(summary(i));
+            if (visible(i) && !i.owner.equals(actor)) rows.add(i);
         }
         return rows;
     }
+    public List<Item> ownItems() {
+        List<Item> rows = new ArrayList<>();
+        for (Item i : market.items.values()) {
+            if (i.owner.equals(actor) && !i.removed) rows.add(i);
+        }
+        return rows;
+    }
+    public List<Deal> deals() {
+        List<Deal> rows = new ArrayList<>();
+        for (Item i : market.items.values()) for (Request r : i.requests.values()) {
+            boolean mine = i.owner.equals(actor) || r.applicant.equals(actor);
+            boolean active = r.stage == Stage.PENDING || r.reserved();
+            boolean waitsForReview = r.finished() && !r.reviews.containsKey(actor);
+            if (mine && (active || waitsForReview)) rows.add(new Deal(i, r));
+        }
+        return rows;
+    }
+    public Deal deal(UUID requestId) {
+        Booking b = booking(requestId);
+        return new Deal(b.item(), b.request());
+    }
+    public Item find(UUID itemId) {
+        return item(itemId);
+    }
+    public String state(Item i) {
+        if (i.sold) return "продана";
+        if (i.broken) return "сломана";
+        if (i.moderatorHidden) return "скрыта модератором";
+        if (i.status == phystechsreda.model.ListingStatus.DRAFT) return "черновик";
+        if (i.status == phystechsreda.model.ListingStatus.ARCHIVED) return "убрана из каталога";
+        if (i.requests.values().stream().anyMatch(Request::held)) return "на руках";
+        return committed(i) ? "забронирована" : "свободна";
+    }
+    public List<Period> busyDates(Item i) {
+        List<Period> rows = new ArrayList<>();
+        for (Request r : i.requests.values()) {
+            if (r.reserved() && r.dates != null) rows.add(r.dates);
+        }
+        return rows;
+    }
+    public String person(UUID userId) {
+        Member m = member(userId);
+        double score = rating(userId);
+        String ratingTitle = score == 0 ? "нет оценок" : String.format(Locale.ROOT, "%.2f из 5", score);
+        return m.name + ", " + m.phone + ", рейтинг: " + ratingTitle;
+    }
+
     private String summary(Item i) {
         String state = i.sold ? "Продана" : i.broken ? "Сломана" : i.moderatorHidden ? "Скрыта модератором"
                 : i.status != phystechsreda.model.ListingStatus.PUBLISHED ? i.status.toString()
@@ -163,14 +196,6 @@ public final class GoodsCatalog extends GoodsService {
                 rows.add("Вещь " + i.id + " | жалоба " + c.id + " | объект " + c.subject + " | " + c.reason
                         + " | автор " + c.reporter + " | владелец " + i.owner);
         }
-        return rows;
-    }
-    public List<String> events() {
-        List<String> rows = new ArrayList<>();
-        market.events.forEach((id,e) -> {
-            if (actor.equals(e.owner()) && !e.status().equals("ARCHIVED")) rows.add(id + " " + e.starts()
-                    + (e.ends() == null ? "" : " — " + e.ends()) + " " + e.location());
-        });
         return rows;
     }
     public String reputation(UUID userId) {
