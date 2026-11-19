@@ -13,6 +13,10 @@ public class StubHomeController implements HomeController {
     }
 
     @Override
+    public void prepare(User user) {
+    }
+
+    @Override
     public void open(User user) {
         System.out.println();
         System.out.println("Аккаунт: " + user.firstName() + " " + user.lastName());

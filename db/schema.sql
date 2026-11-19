@@ -1,4 +1,7 @@
 BEGIN;
+\if :{?upgrade_goods}
+-- Existing dev database: apply only the marketplace extension below.
+\else
 
 CREATE TYPE public.listing_status AS ENUM ('DRAFT', 'PUBLISHED', 'ARCHIVED');
 CREATE TYPE public.task_status AS ENUM (
@@ -109,4 +112,7 @@ CREATE INDEX events_organizer_id_idx ON public.events(organizer_id);
 CREATE INDEX tasks_customer_id_idx ON public.tasks(customer_id);
 CREATE INDEX tasks_assignee_id_idx ON public.tasks(assignee_id);
 
+\endif
+ALTER TABLE public.goods ADD COLUMN IF NOT EXISTS marketplace JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS marketplace JSONB NOT NULL DEFAULT '{}';
 COMMIT;

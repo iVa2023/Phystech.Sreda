@@ -43,21 +43,23 @@ public final class DefaultHomeController implements HomeController {
     private final EmailVerifier emailVerifier;
     private final Screen screen;
     private final UUID moderatorId;
+    private final GoodsController goods;
 
     public DefaultHomeController(AccountService accounts, AccountRepository profiles,
                                  UserRepository users, EmailVerifier emailVerifier,
-                                 Screen screen, UUID moderatorId) {
+                                 Screen screen, UUID moderatorId, GoodsController goods) {
         this.accounts = Objects.requireNonNull(accounts);
         this.profiles = Objects.requireNonNull(profiles);
         this.users = Objects.requireNonNull(users);
         this.emailVerifier = Objects.requireNonNull(emailVerifier);
         this.screen = Objects.requireNonNull(screen);
         this.moderatorId = moderatorId;
+        this.goods = goods;
     }
 
     @Override
     public void open(User user) {
-        initializeProfile(user);
+        prepare(user);
         UUID userId = user.id();
         while (true) {
             screen.open("Личный кабинет");
@@ -165,7 +167,8 @@ public final class DefaultHomeController implements HomeController {
         }
     }
 
-    private void initializeProfile(User user) {
+    @Override
+    public void prepare(User user) {
         if (profiles.findByUserId(user.id()).isPresent()) {
             return;
         }
@@ -185,6 +188,9 @@ public final class DefaultHomeController implements HomeController {
         System.out.println("Профиль: " + profile.fullName());
         System.out.println("Навыки: " + profile.skills() + " " + profile.skillsDescription());
         System.out.println("Общий рейтинг: " + view.compositeRatingDisplay());
+        if (goods != null) {
+            System.out.println(goods.reputation(viewerId, targetId));
+        }
         view.visibleContactInfo().ifPresent(contact ->
                 System.out.printf("Контакты: Telegram %s, телефон %s%n",
                         contact.telegramHandle(), contact.phoneNumber()));
@@ -271,7 +277,7 @@ public final class DefaultHomeController implements HomeController {
         String email = read("Почта, с которой пользователь зарегистрировался: ").toLowerCase(Locale.ROOT);
         User target = users.findByEmail(email)
                 .orElseThrow(() -> new IllegalArgumentException("Пользователь не найден.")).user();
-        initializeProfile(target);
+        prepare(target);
         return target.id();
     }
 

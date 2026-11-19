@@ -2,16 +2,21 @@ package phystechsreda;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.Scanner;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
 import phystechsreda.controller.ConsoleController;
 import phystechsreda.controller.DefaultConsoleController;
 import phystechsreda.controller.DefaultHomeController;
 import phystechsreda.controller.DefaultTaskController;
+import phystechsreda.controller.GoodsController;
 import phystechsreda.controller.HomeController;
 import phystechsreda.controller.Screen;
+import phystechsreda.controller.Section;
 import phystechsreda.controller.TaskController;
 import phystechsreda.repository.Database;
 import phystechsreda.repository.DealConfirmationChecker;
@@ -22,6 +27,7 @@ import phystechsreda.repository.InMemoryUserRepository;
 import phystechsreda.repository.JdbcDealConfirmationChecker;
 import phystechsreda.repository.JdbcTasksRepository;
 import phystechsreda.repository.JdbcUserRepository;
+import phystechsreda.repository.MarketplaceRepository;
 import phystechsreda.repository.UserRepository;
 import phystechsreda.service.Argon2PasswordHasher;
 import phystechsreda.service.AuthService;
@@ -29,6 +35,7 @@ import phystechsreda.service.DefaultAccountService;
 import phystechsreda.service.DefaultAuthService;
 import phystechsreda.service.DefaultTaskService;
 import phystechsreda.service.EmailVerifier;
+import phystechsreda.service.GoodsService;
 import phystechsreda.service.PasswordHasher;
 import phystechsreda.service.StubEmailVerifier;
 import phystechsreda.service.TaskService;
@@ -55,19 +62,54 @@ public class Main {
 
         String configuredModerator = env("ACCOUNT_MODERATOR_ID", "").strip();
         UUID moderatorId = configuredModerator.isEmpty() ? null : UUID.fromString(configuredModerator);
+        MarketplaceRepository marketplace = source == null ? null : new MarketplaceRepository(source);
+        GoodsController goods = marketplace == null ? null : new GoodsController(scanner, marketplace, profiles);
         HomeController homeController = new DefaultHomeController(
-                accountService, profiles, repository, emailVerifier, screen, moderatorId);
+                accountService, profiles, repository, emailVerifier, screen, moderatorId, goods);
+
         TaskController taskController;
+        Section goodsSection;
+        Section equipmentSection;
         if (source == null) {
             taskController = user -> screen.notice("Раздел заданий работает только с базой данных.");
+            goodsSection = user -> screen.notice("Барахолка работает только с базой данных.");
+            equipmentSection = goodsSection;
         } else {
             TaskService taskService = new DefaultTaskService(new JdbcTasksRepository(source), profiles);
             taskController = new DefaultTaskController(taskService, screen);
+            goodsSection = user -> {
+                screen.open("Барахолка");
+                goods.open(user.id());
+            };
+            equipmentSection = user -> {
+                screen.open("Оборудование для моего события");
+                goods.fromEvent(user.id());
+                screen.pause();
+            };
         }
-        ConsoleController controller = new DefaultConsoleController(
-                authService, homeController, taskController, screen);
 
-        controller.run();
+        String[] sectionTitles = {"Личный кабинет", "Задания", "Барахолка", "Оборудование для моего события"};
+        Section[] sections = {homeController::open, taskController::open, goodsSection, equipmentSection};
+        ConsoleController controller = new DefaultConsoleController(
+                authService, homeController, sectionTitles, sections, screen);
+
+        try (var timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory())) {
+            if (marketplace != null) timer.scheduleWithFixedDelay(() -> {
+                try {
+                    marketplace.transact(m -> {
+                        new GoodsService(m, null, false, false, false, Clock.systemDefaultZone()).tick();
+                        return null;
+                    });
+                } catch (IllegalStateException e) {
+                    System.err.println(e.getMessage());
+                }
+            }, 0, 1, TimeUnit.MINUTES);
+            try {
+                controller.run();
+            } finally {
+                timer.shutdownNow();
+            }
+        }
     }
 
     private DataSource connectToDatabase() {

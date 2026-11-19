@@ -11,18 +11,21 @@ import phystechsreda.service.AuthService;
 public class DefaultConsoleController implements ConsoleController {
     private final AuthService authService;
     private final HomeController homeController;
-    private final TaskController taskController;
+    private final String[] sectionTitles;
+    private final Section[] sections;
     private final Screen screen;
 
     public DefaultConsoleController(AuthService authService, HomeController homeController,
-                                    TaskController taskController, Screen screen) {
+                                    String[] sectionTitles, Section[] sections, Screen screen) {
         if (authService == null) throw new NullPointerException("Принят null в качестве сервиса аутентификации!");
         if (homeController == null) throw new NullPointerException("Принят null в качестве контроллера аккаунта!");
-        if (taskController == null) throw new NullPointerException("Принят null в качестве контроллера заданий!");
+        if (sectionTitles == null) throw new NullPointerException("Принят null в качестве названий разделов!");
+        if (sections == null) throw new NullPointerException("Принят null в качестве разделов!");
         if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         this.authService = authService;
         this.homeController = homeController;
-        this.taskController = taskController;
+        this.sectionTitles = sectionTitles;
+        this.sections = sections;
         this.screen = screen;
     }
 
@@ -112,17 +115,18 @@ public class DefaultConsoleController implements ConsoleController {
     }
 
     private void openSections(User user) {
+        homeController.prepare(user);
         while (true) {
             screen.open("Физтех.Среда — " + user.name());
-            int choice = screen.menu("Выйти из аккаунта", "Личный кабинет", "Задания");
+            int choice = screen.menu("Выйти из аккаунта", sectionTitles);
             if (choice == 0) {
                 screen.notice("Вы вышли из аккаунта.");
                 return;
             }
-            if (choice == 1) {
-                homeController.open(user);
-            } else {
-                taskController.open(user);
+            try {
+                sections[choice - 1].open(user);
+            } catch (RuntimeException e) {
+                screen.notice("В разделе произошла ошибка: " + e.getMessage());
             }
         }
     }
