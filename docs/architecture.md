@@ -1,3 +1,64 @@
+## Структура проекта
+
+Код лежит в `src/main/java/phystechsreda`. Сначала он делится на слои, а внутри каждого слоя — на папки по разделам приложения.
+
+| Слой | Что в нём |
+|---|---|
+| `controller` | экраны консоли: вывод, ввод, меню |
+| `service` | правила и проверки |
+| `repository` | хранение данных в PostgreSQL или в памяти |
+| `model` | данные, которыми обмениваются слои |
+| `exception` | `AuthException` — ошибки регистрации и входа |
+
+| Папка внутри слоя | Раздел |
+|---|---|
+| `common` | общее для нескольких разделов |
+| `auth` | регистрация, вход и меню разделов |
+| `account` | личный кабинет: профиль, отзывы, модерация |
+| `tasks` | задания |
+| `goods` | барахолка |
+| `events` | события |
+
+```
+phystechsreda
+├── Main.java
+├── controller
+│   ├── common   Dates, Screen, Section
+│   ├── auth     ConsoleController, DefaultConsoleController
+│   ├── account  DefaultHomeController, HomeController, StubHomeController
+│   ├── tasks    DefaultTaskController, TaskController
+│   ├── goods    GoodsController
+│   └── events   DefaultEventController
+├── service
+│   ├── auth     Argon2PasswordHasher, AuthService, DefaultAuthService, EmailVerifier, PasswordHasher, StubEmailVerifier
+│   ├── account  AccountService, DefaultAccountService
+│   ├── tasks    DefaultTaskService, TaskService
+│   ├── goods    GoodsCatalog, GoodsService
+│   └── events   DefaultEventService, EventService
+├── repository
+│   ├── common   Database, InMemoryListingRepository, JdbcListingRepository, ListingRepository, PublishableListingRepository
+│   ├── auth     InMemoryUserRepository, JdbcUserRepository, UserRepository
+│   ├── account  AccountRepository, DealConfirmationChecker, InMemoryAccountRepository, InMemoryDealConfirmationChecker, InMemoryReviewRepository, JdbcDealConfirmationChecker, ReviewRepository
+│   ├── tasks    InMemoryTasksRepository, JdbcTasksRepository
+│   ├── goods    JdbcGoodsRepository, MarketplaceRepository
+│   └── events   InMemoryEventsRepository, JdbcEventsRepository
+├── model
+│   ├── common   ListingStatus, SkillTag
+│   ├── auth     RegistrationData, School, StoredUser, User
+│   ├── account  AccountProfile, AccountStatus, ContactInfo, DormLocation, ModerationStanding, PublicAccountView, RestrictionType, Review, ReviewRole, UserRole
+│   ├── tasks    TaskCategory, TaskListing
+│   ├── goods    GoodListing, Marketplace
+│   └── events   EventListing
+└── exception
+    └── AuthException
+```
+
+Имя пакета повторяет путь к папке: `GoodsController` лежит в `controller/goods`, его пакет — `phystechsreda.controller.goods`. `Main` остался в корне, поэтому команда запуска не изменилась.
+
+`InMemoryListingRepository` и `JdbcListingRepository` из `repository/common` — общие родители хранилищ заданий и событий. Наследники лежат в других папках, поэтому сами классы объявлены `public`, а методы, которые наследники переопределяют, — `protected`.
+
+Тесты барахолки лежат в `src/test/java/phystechsreda/service/goods`, в том же пакете, что и `GoodsService`.
+
 ## Модели и хранилище
 
 ### User
