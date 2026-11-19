@@ -27,14 +27,17 @@ public final class DefaultHomeController implements HomeController {
     private final EmailVerifier emailVerifier;
     private final Scanner scanner;
     private final UUID moderatorId;
+    private final MarketplaceController marketplace;
 
     public DefaultHomeController(AccountService accounts, AccountRepository profiles,
                                  UserRepository users, EmailVerifier emailVerifier,
+                                 MarketplaceController marketplace,
                                  Scanner scanner, UUID moderatorId) {
         this.accounts = Objects.requireNonNull(accounts);
         this.profiles = Objects.requireNonNull(profiles);
         this.users = Objects.requireNonNull(users);
         this.emailVerifier = Objects.requireNonNull(emailVerifier);
+        this.marketplace = Objects.requireNonNull(marketplace);
         this.scanner = Objects.requireNonNull(scanner);
         this.moderatorId = moderatorId;
     }
@@ -111,6 +114,9 @@ public final class DefaultHomeController implements HomeController {
             case "13" -> updateStanding(userId);
             case "14" -> updateRoles(userId);
             case "15" -> adjustTokens(userId);
+            case "16" -> marketplace.openGoodsMenu(userId);
+            case "17" -> marketplace.openEventsMenu(userId);
+            case "18" -> marketplace.openTasksMenu(userId);
             default -> System.out.println("Неизвестная команда.");
         }
     }
@@ -251,6 +257,9 @@ public final class DefaultHomeController implements HomeController {
         if (moderator) {
             System.out.println("15. Изменить токены доверия");
         }
+        System.out.println("16. Барахолка (вещи)");
+        System.out.println("17. События");
+        System.out.println("18. Обмен услугами (задания)");
         System.out.println("Введите esc, чтобы выйти из аккаунта или отменить текущее действие.");
     }
 
