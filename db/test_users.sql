@@ -1,4 +1,5 @@
 BEGIN;
+SET LOCAL TIME ZONE 'Europe/Moscow';
 
 INSERT INTO public.users
     (id, email, password_hash, phone, school, course, email_verified, name, is_moderator)
@@ -62,7 +63,97 @@ VALUES
      'Перенести вещи на другой этаж', 'Три коробки и стул, с третьего этажа на пятый.', 'Быт и переезд',
      CURRENT_TIMESTAMP + INTERVAL '3 days', '8-305',
      ARRAY['MOVING_HELP'], 'FREE', NULL, NULL, 'OPEN',
+     NULL, NULL),
+    ('00000000-0000-0000-0000-000000000105',
+     '00000000-0000-0000-0000-000000000002', NULL,
+     'Объяснить ряды Тейлора', 'Разобрать три задачи из задания по матанализу.', 'Учёба',
+     CURRENT_TIMESTAMP + INTERVAL '5 days', '4-210',
+     ARRAY['MATH_TUTORING'], 'PAID', 400, NULL, 'OPEN',
+     NULL, NULL),
+    ('00000000-0000-0000-0000-000000000106',
+     '00000000-0000-0000-0000-000000000006', NULL,
+     'Написать скрипт на Python', 'Посчитать среднее по таблице измерений и построить график.', 'Программирование',
+     CURRENT_TIMESTAMP + INTERVAL '6 days', NULL,
+     ARRAY['PYTHON'], 'PAID', 700, NULL, 'OPEN',
+     NULL, NULL),
+    ('00000000-0000-0000-0000-000000000107',
+     '00000000-0000-0000-0000-000000000007', NULL,
+     'Напечатать крепление на 3D-принтере', 'Модель готова, нужна одна деталь из пластика.', 'Ремонт и техника',
+     CURRENT_TIMESTAMP + INTERVAL '9 days', '1-207',
+     ARRAY['PRINTING_3D'], 'BARTER', NULL, 'Угощу пиццей', 'OPEN',
+     NULL, NULL),
+    ('00000000-0000-0000-0000-000000000108',
+     '00000000-0000-0000-0000-000000000008', NULL,
+     'Нарисовать афишу для концерта', 'Нужна афиша формата А3 в векторе.', 'Фото и дизайн',
+     CURRENT_TIMESTAMP + INTERVAL '12 days', NULL,
+     ARRAY['DESIGN_SVG'], 'PAID', NULL, NULL, 'OPEN',
+     NULL, NULL),
+    ('00000000-0000-0000-0000-000000000109',
+     '00000000-0000-0000-0000-000000000009', NULL,
+     'Составить компанию на пробежке', 'Бегаю по утрам вокруг стадиона, ищу напарника.', 'Спорт и досуг',
+     CURRENT_TIMESTAMP + INTERVAL '4 days', NULL,
+     ARRAY[]::TEXT[], 'FREE', NULL, NULL, 'OPEN',
      NULL, NULL)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.goods
+    (id, seller_id, title, description, category, condition, price, status, marketplace)
+VALUES
+    ('00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000001',
+     'Электрический чайник', 'Объём 1,7 литра, закипает за три минуты.', 'Техника', 'Хорошее состояние',
+     NULL, 'PUBLISHED',
+     '{"offer": "RENT", "terms": "FREE", "photo": "—", "building": "общежитие 6", "floor": "—", "room": "412"}'),
+    ('00000000-0000-0000-0000-000000000202', '00000000-0000-0000-0000-000000000002',
+     'Проектор', 'Яркий, с кабелем HDMI. Подойдёт для кино и презентаций.', 'Техника', 'Хорошее состояние',
+     NULL, 'PUBLISHED',
+     '{"offer": "RENT", "terms": "DEPOSIT", "rentAmount": 1000, "photo": "—", "building": "общежитие 4", "floor": "—", "room": "210"}'),
+    ('00000000-0000-0000-0000-000000000203', '00000000-0000-0000-0000-000000000003',
+     'Учебник Кострикина, том 1', 'Введение в алгебру, без пометок на полях.', 'Книги и учёба', 'Есть следы использования',
+     350, 'PUBLISHED',
+     '{"offer": "SALE", "terms": "FREE", "photo": "—", "building": "общежитие 2", "floor": "—", "room": "118"}'),
+    ('00000000-0000-0000-0000-000000000204', '00000000-0000-0000-0000-000000000004',
+     'Настольная игра «Каркассон»', 'Полный комплект, все фишки на месте.', 'Другое', 'Хорошее состояние',
+     NULL, 'PUBLISHED',
+     '{"offer": "RENT", "terms": "FEE", "rentAmount": 100, "photo": "—", "building": "общежитие 7", "floor": "—", "room": "516"}'),
+    ('00000000-0000-0000-0000-000000000205', '00000000-0000-0000-0000-000000000005',
+     'Гантели, пара по 5 кг', 'Разборные, с резиновым покрытием.', 'Спорт', 'Новая',
+     1500, 'PUBLISHED',
+     '{"offer": "BOTH", "terms": "FEE", "rentAmount": 50, "photo": "—", "building": "общежитие 8", "floor": "—", "room": "305"}')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.events
+    (id, organizer_id, title, description, category, location, starts_at, ends_at, price, status)
+VALUES
+    ('00000000-0000-0000-0000-000000000301', '00000000-0000-0000-0000-000000000005',
+     'Вечер настольных игр', 'Играем в «Каркассон» и «Колонизаторов». Свои игры приносить можно.',
+     'Досуг и отдых', 'клуб общежития 8',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '3 days 19 hours',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '3 days 22 hours',
+     NULL, 'PUBLISHED'),
+    ('00000000-0000-0000-0000-000000000302', '00000000-0000-0000-0000-000000000006',
+     'Турнир по настольному теннису', 'Играем навылет. Ракетки и мячи есть на месте.',
+     'Спорт', 'спортзал общежития 2',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '7 days 18 hours',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '7 days 21 hours',
+     100, 'PUBLISHED'),
+    ('00000000-0000-0000-0000-000000000303', '00000000-0000-0000-0000-000000000007',
+     'Лекция о стажировках', 'Старшекурсники расскажут, как искать стажировку и готовиться к собеседованию.',
+     'Учёба и лекции', 'читальный зал общежития 1',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '10 days 17 hours',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '10 days 19 hours',
+     NULL, 'PUBLISHED'),
+    ('00000000-0000-0000-0000-000000000304', '00000000-0000-0000-0000-000000000008',
+     'Киновечер', 'Смотрим фильм на проекторе и обсуждаем его после показа.',
+     'Игры и кино', 'холл общежития 8',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '14 days 20 hours',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '14 days 23 hours',
+     NULL, 'PUBLISHED'),
+    ('00000000-0000-0000-0000-000000000305', '00000000-0000-0000-0000-000000000009',
+     'Вечер пиццы', 'Скидываемся на пиццу и знакомимся с соседями по этажу.',
+     'Праздник', 'кухня третьего этажа, общежитие 6',
+     date_trunc('day', CURRENT_TIMESTAMP) + INTERVAL '21 days 19 hours',
+     NULL,
+     300, 'PUBLISHED')
 ON CONFLICT DO NOTHING;
 
 COMMIT;
