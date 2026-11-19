@@ -68,7 +68,11 @@ public class GoodsService {
     public UUID saveCard(UUID id, Card card) {
         eligible(true);
         Item i = id == null ? new Item() : own(id);
-        require(!i.sold && !i.removed && !committed(i), "Карточка закрыта или есть подтверждённая сделка.");
+        require(!i.sold && !i.removed, "Карточка закрыта.");
+        if (id != null && committed(i)) {
+            require(i.moderatorHidden && i.card.withPresentation(card.description(),card.photo()).equals(card),
+                    "При действующей сделке для повторной проверки можно изменить только описание и фото.");
+        }
         for (String field : List.of(card.title(), card.description(), card.category(), card.condition(),
                 card.photo(), card.building(), card.floor(), card.room())) require(!field.isBlank(), "Заполните поля карточки.");
         require(card.title().length() <= 200 && card.condition().length() <= 30, "Слишком длинное название или состояние.");
@@ -80,13 +84,22 @@ public class GoodsService {
             i.owner = actor;
             i.status = ListingStatus.DRAFT;
             market.items.put(i.id, i);
-        } else declinePending(i, null);
+        } else if (!i.card.equals(card)) {
+            if (i.moderatorHidden && i.hiddenCard == null) i.hiddenCard = i.card;
+            i.awaitingReview = false;
+            declinePending(i, null);
+        }
         i.setCard(card);
         return i.id;
     }
     private static void money(BigDecimal value, String field) {
         require(value != null && value.signum() >= 0 && value.stripTrailingZeros().scale() <= 2
                 && value.compareTo(new BigDecimal("9999999999.99")) <= 0, "Проверьте " + field + ".");
+    }
+    public void correctPresentation(UUID id, String description, String photo) {
+        Card current = own(id).card;
+        saveCard(id,current.withPresentation(description.isBlank() ? current.description() : description,
+                photo.isBlank() ? current.photo() : photo));
     }
     public void publish(UUID id) {
         eligible(true);
@@ -153,16 +166,18 @@ public class GoodsService {
         }
         if (action == Action.SWAP) {
             Item other = own(offered);
-            require(visible(other) && other.offer != Offer.RENT && available(other, null, null),
+            require(visible(other) && available(other, null, null),
                     "Предложенная вещь занята или недоступна для обмена.");
         }
         if (event != null) {
             Event e = market.events.get(event);
             require(action == Action.RENT && e != null && e.owner().equals(actor) && !e.status().equals("ARCHIVED"),
                     "Выберите своё действующее событие.");
-            r.eventVersion = e.starts();
+            r.eventVersion = e.version();
         }
-        require(available(i, dates, buyout(i,r)), "Вещь занята или период закрыт.");
+        Request rented = buyout(i,r);
+        if (rented != null) r.buyoutRental = rented.id;
+        require(available(i, dates, rented), "Вещь занята или период закрыт.");
         require(i.requests.values().stream().noneMatch(p -> p.stage == PENDING && p.applicant.equals(actor)
                 && p.action == action && Objects.equals(p.dates,dates) && Objects.equals(p.offeredItem,offered)),
                 "Такой запрос уже отправлен.");
@@ -172,7 +187,10 @@ public class GoodsService {
     }
     private Request buyout(Item i, Request r) {
         if (r.action != Action.BUY) return null;
-        return i.requests.values().stream().filter(p -> p.held() && p.applicant.equals(r.applicant)).findFirst().orElse(null);
+        Request rental = i.requests.values().stream().filter(p -> p.held() && p.applicant.equals(r.applicant)).findFirst().orElse(null);
+        require(r.buyoutRental == null || rental != null && rental.id.equals(r.buyoutRental), "Аренда для выкупа уже завершена.");
+        require(rental == null || !openDispute(i,rental), "По аренде открыт спор. Выкуп возможен после решения модератора.");
+        return rental;
     }
     protected record Booking(Item item, Request request) {}
     protected Booking booking(UUID id) {
@@ -194,6 +212,20 @@ public class GoodsService {
         Booking b = booking(id);
         Item i = own(b.item.id);
         Request r = b.request;
+        if (r.stage == APPROVED && r.proposedDates != null) {
+            if (yes) {
+                eligible(true);
+                Event event = market.events.get(r.event);
+                require(event != null && !event.status().equals("ARCHIVED"), "Событие отменено.");
+                require(!r.proposedDates.from().isBefore(today) && available(i,r.proposedDates,r),
+                        "Предложенные даты больше недоступны.");
+                r.dates = r.proposedDates;
+                declinePending(i,r);
+            }
+            r.proposedDates = null;
+            both(i,r,yes ? "Перенос подтверждён: " + r.dates : "Перенос отклонён. Сохранены даты: " + r.dates,false);
+            return;
+        }
         require(r.stage == PENDING, "Запрос уже обработан.");
         if (!yes) { transition(i,r,DECLINED); return; }
         eligible(true);
@@ -215,16 +247,28 @@ public class GoodsService {
         require((actor.equals(r.applicant) || actor.equals(b.item.owner)) && (r.stage == PENDING || r.stage == APPROVED),
                 "Отмена недоступна.");
         require(!r.depositPaid || r.depositReturned, "Сначала верните переданный залог.");
-        transition(b.item,r,CANCELLED);
-        announceAvailable(b.item,false);
+        cancelReservation(b.item,r);
+    }
+    private void cancelReservation(Item i, Request r) {
+        boolean reserved = r.stage == APPROVED;
+        transition(i,r,CANCELLED);
+        if (!reserved) return;
+        if (r.dates != null) {
+            LocalDate first = r.dates.from().isBefore(today) ? today : r.dates.from();
+            if (!first.isAfter(r.dates.until()) && visible(i) && available(i,new Period(first,r.dates.until()),null))
+                announce(i,false,"Освободились даты " + first + " — " + r.dates.until() + ": ");
+        } else announceAvailable(i,false);
         if (r.offeredItem != null) announceAvailable(item(r.offeredItem),false);
     }
     private void announceAvailable(Item i, boolean fresh) {
-        if (!visible(i)) return;
+        if (!visible(i) || (!fresh && !available(i,new Period(today,today),null))) return;
+        announce(i,fresh,fresh ? "Опубликована вещь: " : "Вещь снова свободна: ");
+    }
+    private void announce(Item i, boolean fresh, String prefix) {
         for (Member m : market.members.values()) {
             if (m.id.equals(i.owner)) continue;
             if (m.favorites.contains(i.id) || (fresh && m.subscriptions.stream().anyMatch(q -> matches(i,q))))
-                notify(m.id,"Доступна вещь: " + i.card.title() + " " + i.id,false);
+                notify(m.id,prefix + i.card.title() + " " + i.id,false);
         }
     }
     protected boolean matches(Item i,String query) {
@@ -244,6 +288,7 @@ public class GoodsService {
         require(r.deposit == null || (r.depositPaid && !r.depositReturned),"Сначала подтвердите передачу залога.");
         Request rented = buyout(i,r);
         if (rented != null) require(rented.deposit == null || rented.depositReturned, "Сначала верните залог арендатора.");
+        r.proposedDates = null;
         if (actor.equals(i.owner)) r.ownerHanded = true; else r.partnerReceived = true;
         if (!r.ownerHanded || !r.partnerReceived) return;
         if (r.action == Action.RENT) transition(i,r,ISSUED);
@@ -264,9 +309,12 @@ public class GoodsService {
         require(actor.equals(refund ? b.request.applicant : b.item.owner), "Отметку делает получатель залога.");
         require(b.request.deposit != null, "Залог не предусмотрен.");
         if (refund) {
-            require(b.request.depositPaid && (b.request.held() || b.request.stage == APPROVED || b.request.stage == CANCELLED)
+            require(b.request.depositPaid && b.request.depositDecision != DepositDecision.RETAINED
+                    && (b.request.held() || b.request.stage == APPROVED || b.request.stage == CANCELLED
+                    || b.request.depositDecision == DepositDecision.REFUND_DUE)
                     && !openDispute(b.item,b.request), "Залог удерживается до разрешения спора.");
             b.request.depositReturned = true;
+            if (b.request.depositDecision == DepositDecision.REFUND_DUE) b.request.depositDecision = DepositDecision.RETURNED;
         } else {
             require(b.request.stage == APPROVED, "Заявка не подтверждена.");
             b.request.depositPaid = true;
@@ -312,14 +360,18 @@ public class GoodsService {
         Request r = b.request;
         eligible(false);
         require(actor.equals(r.applicant) && r.event != null && (r.stage == PENDING || r.stage == APPROVED)
-                && !r.ownerHanded && !r.partnerReceived && !r.depositPaid, "Перенос этой брони недоступен.");
+                && !r.ownerHanded && !r.partnerReceived, "Перенос этой брони недоступен.");
         Event e = market.events.get(r.event);
         require(e != null && !e.status().equals("ARCHIVED") && !period.from().isBefore(today)
                 && available(b.item,period,r), "Событие или новые даты недоступны.");
-        r.dates = period;
-        r.submitted = now.toEpochMilli();
-        r.stage = PENDING;
-        r.eventVersion = e.starts();
+        if (r.stage == APPROVED) {
+            r.proposedDates = period;
+            r.rescheduleRequestedAt = now.toEpochMilli();
+        } else {
+            r.dates = period;
+            r.submitted = now.toEpochMilli();
+        }
+        r.eventVersion = e.version();
         both(b.item,r,"Новые даты требуют подтверждения: " + period,false);
     }
     public void calendar(UUID id, Period period, boolean close) {
@@ -337,7 +389,7 @@ public class GoodsService {
         declinePending(i,null);
         for (Item primary : market.items.values()) for (Request r : primary.requests.values()) {
             if (!involves(i,primary,r)) continue;
-            if (r.stage == APPROVED) transition(primary,r,CANCELLED);
+            if (r.stage == APPROVED) cancelReservation(primary,r);
             if (r.held() && !openDispute(primary,r)) complaint(primary.id,r.id,"Поломка во время аренды");
         }
     }
@@ -398,16 +450,32 @@ public class GoodsService {
         else { notify(c.reporter,reason,true); notify(i.owner,reason,true); }
     }
     public void settle(UUID itemId, UUID complaintId, String decision, boolean refund) {
+        settle(itemId,complaintId,decision,refund ? DepositDecision.RETURNED : DepositDecision.RETAINED);
+    }
+    public void settle(UUID itemId, UUID complaintId, String decision, DepositDecision depositDecision) {
         require(moderator, "Требуются права модератора.");
         Item i = item(itemId);
         Complaint c = i.complaints.get(complaintId);
         require(c != null && c.resolution == null, "Нет открытого спора.");
         Request r = i.requests.get(c.subject);
-        require(r != null && r.held(), "Нужна выданная вещь.");
-        String outcome = r.deposit == null ? "" : refund ? " Залог возвращён." : " Залог удержан.";
+        require(r != null && (r.held() || r.depositPaid && (r.stage == APPROVED || r.stage == CANCELLED)),
+                "Нужна выдача вещи или переданный залог.");
+        require(!r.depositReturned || depositDecision == DepositDecision.RETURNED, "Залог уже возвращён.");
+        String outcome = r.deposit == null ? "" : switch (depositDecision) {
+            case RETURNED -> " Залог возвращён.";
+            case REFUND_DUE -> " Ожидается возврат залога.";
+            case RETAINED -> " Залог удержан.";
+        };
         require(!decision.isBlank(),"Опишите основание решения.");
         resolve(itemId,complaintId,decision + outcome);
-        if (r.deposit != null) r.depositReturned = refund;
+        if (r.deposit != null) {
+            r.depositDecision = depositDecision;
+            r.depositReturned = depositDecision == DepositDecision.RETURNED;
+        }
+        if (!r.held()) {
+            if (r.stage == APPROVED) cancelReservation(i,r);
+            return;
+        }
         r.partnerReturned = true;
         r.ownerAccepted = true;
         transition(i,r,RETURNED);
@@ -418,6 +486,7 @@ public class GoodsService {
         Item i = item(id);
         require(hide || i.awaitingReview,"Нет запроса на повторную проверку.");
         i.moderatorHidden = hide;
+        i.hiddenCard = hide ? i.card : null;
         i.awaitingReview = false;
         if (hide) declinePending(i,null); else announceAvailable(i,true);
         notify(i.owner,"Решение по объявлению " + id + ": " + reason,true);
@@ -425,6 +494,7 @@ public class GoodsService {
     public void resubmit(UUID id) {
         Item i = own(id);
         require(i.moderatorHidden, "Объявление не скрыто модератором.");
+        require(i.hiddenCard != null && !i.hiddenCard.equals(i.card), "Сначала исправьте карточку.");
         i.awaitingReview = true;
     }
     public void block(UUID user, String reason) {
@@ -438,6 +508,11 @@ public class GoodsService {
     }
     public void tick() {
         for (Item i : market.items.values()) for (Request r : i.requests.values()) {
+            if (r.stage == APPROVED && r.proposedDates != null
+                    && now.toEpochMilli() - r.rescheduleRequestedAt >= Duration.ofHours(24).toMillis()) {
+                r.proposedDates = null;
+                both(i,r,"Время подтверждения переноса истекло. Сохранены даты: " + r.dates,false);
+            }
             if (r.stage == PENDING && now.toEpochMilli() - r.submitted >= Duration.ofHours(24).toMillis())
                 transition(i,r,DECLINED);
             if (r.action != Action.RENT || !(r.reserved() || r.stage == PENDING)) continue;
@@ -452,9 +527,12 @@ public class GoodsService {
             }
             if (r.event != null) {
                 Event e = market.events.get(r.event);
-                String version = e == null || e.status().equals("ARCHIVED") ? "отменено" : e.starts();
+                String version = e == null || e.status().equals("ARCHIVED") ? "отменено" : e.version();
+                // Older bookings stored only the start and location; establish the expanded baseline.
+                if (e != null && !e.status().equals("ARCHIVED") && (e.starts() + " " + e.location()).equals(r.eventVersion))
+                    r.eventVersion = version;
                 if (!version.equals(r.eventVersion)) {
-                    notify(r.applicant,"Событие изменилось. Отмените или перенесите бронь " + r.id,false);
+                    notify(r.applicant,"Событие изменилось. Можно оставить бронь, отменить её или запросить новые даты: " + r.id,false);
                     r.eventVersion = version;
                 }
             }

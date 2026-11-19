@@ -85,11 +85,12 @@ public final class GoodsCatalog extends GoodsService {
                 if (show) rows.add(summary(i) + " | заявка " + r.id + " " + r.action + " " + r.stage
                         + " | участник " + member(r.applicant).name + " " + r.applicant + " рейтинг " + rating(r.applicant)
                         + (r.dates == null ? "" : " " + r.dates) + (r.extension == null ? "" : " продление до " + r.extension)
+                        + (r.stage == Stage.APPROVED && r.proposedDates != null ? " | запрос переноса: " + r.proposedDates : "")
                         + (r.offeredItem == null ? "" : " предложена вещь " + r.offeredItem)
                         + (r.event == null ? "" : " событие " + r.event)
                         + " | передача " + r.ownerHanded + "/" + r.partnerReceived
                         + " | возврат " + r.partnerReturned + "/" + r.ownerAccepted
-                        + (r.deposit == null ? "" : " | залог " + r.deposit + " передан " + r.depositPaid + " возвращён " + r.depositReturned));
+                        + (r.deposit == null ? "" : " | залог " + r.deposit + ": " + depositStatus(r)));
             }
         }
         if (section.equals("уведомления")) rows.addAll(me.messages);
@@ -99,6 +100,12 @@ public final class GoodsCatalog extends GoodsService {
     public void favorite(UUID id) {
         Member m = member(actor);
         if (!m.favorites.remove(id)) { require(visible(item(id)),"Вещь недоступна."); m.favorites.add(id); }
+    }
+    private String depositStatus(Request r) {
+        if (r.depositReturned) return "возвращён";
+        if (r.depositDecision == DepositDecision.REFUND_DUE) return "ожидается возврат залога";
+        if (r.depositDecision == DepositDecision.RETAINED) return "удержан по решению модератора";
+        return r.depositPaid ? "передан" : "ожидается передача";
     }
     public void subscribe(String text) {
         String q = text.strip().toLowerCase(Locale.ROOT);
@@ -162,7 +169,8 @@ public final class GoodsCatalog extends GoodsService {
     public List<String> events() {
         List<String> rows = new ArrayList<>();
         market.events.forEach((id,e) -> {
-            if (actor.equals(e.owner()) && !e.status().equals("ARCHIVED")) rows.add(id + " " + e.starts());
+            if (actor.equals(e.owner()) && !e.status().equals("ARCHIVED")) rows.add(id + " " + e.starts()
+                    + (e.ends() == null ? "" : " — " + e.ends()) + " " + e.location());
         });
         return rows;
     }

@@ -9,6 +9,7 @@ public final class Marketplace {
     public enum Offer { RENT, SALE, BOTH }
     public enum Terms { FREE, FEE, DEPOSIT }
     public enum Action { RENT, BUY, SWAP }
+    public enum DepositDecision { RETURNED, REFUND_DUE, RETAINED }
     public enum Stage { PENDING, APPROVED, ISSUED, OVERDUE, RETURNED, SOLD, DECLINED, CANCELLED }
 
     public record Period(LocalDate from, LocalDate until) {
@@ -23,15 +24,27 @@ public final class Marketplace {
 
     public record Card(String title, String description, String category, String condition,
                        Offer offer, Terms terms, BigDecimal rentAmount, BigDecimal price,
-                       String photo, String building, String floor, String room, int minimumRating) {}
+                       String photo, String building, String floor, String room, int minimumRating) {
+        public Card {
+            if (price != null) price = price.stripTrailingZeros();
+            if (rentAmount != null) rentAmount = rentAmount.stripTrailingZeros();
+        }
+        public Card withPresentation(String description, String photo) {
+            return new Card(title,description,category,condition,offer,terms,rentAmount,price,photo,building,floor,room,minimumRating);
+        }
+    }
     public record Rating(int stars, String comment) {}
     public static final class Request {
         public UUID id = UUID.randomUUID();
         public UUID applicant, offeredItem, event;
+        public UUID buyoutRental;
+        public DepositDecision depositDecision;
         public String eventVersion;
         public Action action;
         public Stage stage = Stage.PENDING;
         public Period dates;
+        public Period proposedDates;
+        public long rescheduleRequestedAt;
         public LocalDate extension;
         public BigDecimal deposit;
         public long submitted;
@@ -61,6 +74,7 @@ public final class Marketplace {
         public String photo = "", building = "", floor = "", room = "";
         public int minimumRating;
         public boolean broken, sold, removed, moderatorHidden, awaitingReview;
+        public Card hiddenCard;
         public List<Period> closed = new ArrayList<>();
         public Map<UUID, Request> requests = new LinkedHashMap<>();
         public Map<UUID, Complaint> complaints = new LinkedHashMap<>();
@@ -91,7 +105,14 @@ public final class Marketplace {
         public Map<UUID, Complaint> taskComplaints = new LinkedHashMap<>();
         public List<String> messages = new ArrayList<>();
     }
-    public record Event(UUID owner, String status, String starts) {}
+    public record Event(UUID owner, String status, String starts, String ends, String location) {
+        public Event(UUID owner, String status, String starts) {
+            this(owner,status,starts,null,"");
+        }
+        public String version() {
+            return String.join("\n",status,starts,Objects.toString(ends,""),location);
+        }
+    }
     public final Map<UUID, Item> items = new LinkedHashMap<>();
     public final Map<UUID, Member> members = new LinkedHashMap<>();
     public final Map<UUID, Event> events = new LinkedHashMap<>();

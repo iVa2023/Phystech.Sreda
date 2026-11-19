@@ -120,17 +120,120 @@ class GoodsServiceTest {
         as(owner).calendar(i,period(1,2),false);
         assertEquals(1,as(renter).search(f).size());
         UUID event = UUID.randomUUID();
-        m.events.put(event,new Event(renter,"PUBLISHED","понедельник"));
+        m.events.put(event,new Event(renter,"PUBLISHED","понедельник","12:00","зал"));
         UUID r = as(renter).request(i,Action.RENT,period(2,3),null,event);
         as(owner).decide(r,true);
-        m.events.put(event,new Event(renter,"PUBLISHED","вторник"));
+        m.events.put(event,new Event(renter,"PUBLISHED","понедельник","13:00","зал"));
+        int before = m.members.get(renter).messages.size();
         as(renter).tick();
+        assertEquals(before + 1,m.members.get(renter).messages.size());
+        assertTrue(m.members.get(renter).messages.getLast().contains(r.toString()));
+        as(renter).tick();
+        assertEquals(before + 1,m.members.get(renter).messages.size());
+        assertEquals(period(2,3),get(i,r).dates);
         as(renter).reschedule(r,period(3,4));
-        assertEquals(Stage.PENDING,get(i,r).stage);
+        assertEquals(Stage.APPROVED,get(i,r).stage);
+        assertEquals(period(2,3),get(i,r).dates);
+        as(owner).decide(r,false);
+        assertEquals(period(2,3),get(i,r).dates);
+        as(renter).reschedule(r,period(3,4));
         as(owner).decide(r,true);
+        assertEquals(period(3,4),get(i,r).dates);
         as(renter).extension(r,day.plusDays(5),false);
         as(owner).extension(r,null,true);
         assertEquals(day.plusDays(5),get(i,r).dates.until());
+    }
+    @Test void disputesPreventBuyoutAtEveryStep() {
+        UUID i = listing(owner), r = rent(i,renter,0,3);
+        issued(i,r);
+        as(renter).deposit(r,true);
+        UUID c = as(renter).complaint(i,r,"Спор до заявки");
+        assertThrows(IllegalArgumentException.class, () -> as(renter).request(i,Action.BUY,null,null,null));
+        as(mod).resolve(i,c,"Урегулировано");
+        UUID buy = as(renter).request(i,Action.BUY,null,null,null);
+        c = as(renter).complaint(i,r,"Спор до одобрения");
+        assertThrows(IllegalArgumentException.class, () -> as(owner).decide(buy,true));
+        as(mod).resolve(i,c,"Урегулировано");
+        as(owner).decide(buy,true);
+        as(owner).handover(buy);
+        c = as(owner).complaint(i,r,"Спор перед передачей");
+        assertThrows(IllegalArgumentException.class, () -> as(renter).handover(buy));
+        assertFalse(m.items.get(i).sold);
+        assertEquals(Stage.ISSUED,get(i,r).stage);
+        as(mod).resolve(i,c,"Урегулировано");
+        as(renter).handover(buy);
+        assertTrue(m.items.get(i).sold);
+    }
+    @Test void favoritesOnlyAnnounceReleasedDatesOrActualReturn() {
+        UUID i = listing(owner), r = rent(i,renter,0,2);
+        issued(i,r);
+        as(mod).favorite(i);
+        var messages = m.members.get(mod).messages;
+        UUID pending = rent(i,other,3,5);
+        as(other).cancel(pending);
+        assertTrue(messages.isEmpty());
+        UUID approved = rent(i,other,3,5);
+        as(owner).decide(approved,true);
+        as(other).cancel(approved);
+        assertEquals(1,messages.size());
+        assertTrue(messages.getFirst().contains(day.plusDays(3) + " — " + day.plusDays(5)));
+        as(renter).deposit(r,true);
+        as(renter).giveBack(r);
+        assertEquals(1,messages.size());
+        as(owner).giveBack(r);
+        assertTrue(messages.getLast().contains("снова свободна"));
+    }
+    @Test void moderatorCanSettleBeforeHandoverWithoutRecordingAReturn() {
+        for (DepositDecision outcome : DepositDecision.values()) {
+            UUID i = listing(owner), r = rent(i,renter,0,2);
+            as(owner).decide(r,true);
+            as(owner).deposit(r,false);
+            UUID c = as(renter).complaint(i,r,"Залог до выдачи");
+            as(mod).settle(i,c,"Решение",outcome);
+            Request request = get(i,r);
+            assertEquals(Stage.CANCELLED,request.stage);
+            assertFalse(request.partnerReturned || request.ownerAccepted);
+            assertEquals(outcome == DepositDecision.RETURNED,request.depositReturned);
+            if (outcome == DepositDecision.REFUND_DUE) {
+                assertTrue(as(renter).dashboard("аренда").stream().anyMatch(v -> v.contains("ожидается возврат залога")));
+                as(renter).deposit(r,true);
+                assertTrue(request.depositReturned);
+            }
+            if (outcome == DepositDecision.RETAINED)
+                assertThrows(IllegalArgumentException.class, () -> as(renter).deposit(r,true));
+        }
+    }
+    @Test void rentedOnlyItemCanBeOfferedUntilItIsReserved() {
+        UUID target = listing(owner);
+        UUID offered = as(renter).saveCard(null,new Card("Книга","Описание","Книги","Новая",Offer.RENT,
+                Terms.FREE,null,null,"photo","1","2","201",0));
+        as(renter).publish(offered);
+        UUID swap = as(renter).request(target,Action.SWAP,null,offered,null);
+        UUID rental = rent(offered,other,3,5);
+        as(renter).decide(rental,true);
+        assertThrows(IllegalArgumentException.class, () -> as(owner).decide(swap,true));
+        as(renter).cancel(rental);
+        UUID second = as(renter).request(target,Action.SWAP,null,offered,null);
+        as(owner).decide(second,true);
+        assertEquals(Stage.APPROVED,get(target,second).stage);
+    }
+    @Test void hiddenReservedListingCanBeCorrectedButTermsStayFixed() {
+        UUID i = listing(owner), r = rent(i,renter,1,3);
+        as(owner).decide(r,true);
+        as(mod).moderate(i,true,"Исправьте фото");
+        Card original = m.items.get(i).card;
+        as(owner).saveCard(i,original);
+        assertThrows(IllegalArgumentException.class, () -> as(owner).resubmit(i));
+        Card changedPrice = new Card(original.title(),"Исправлено",original.category(),original.condition(),
+                original.offer(),original.terms(),original.rentAmount(),BigDecimal.ONE,"new.png","1","2","201",0);
+        assertThrows(IllegalArgumentException.class, () -> as(owner).saveCard(i,changedPrice));
+        as(owner).saveCard(i,original.withPresentation("Исправлено","new.png"));
+        as(owner).resubmit(i);
+        assertThrows(IllegalArgumentException.class, () -> as(other).card(i));
+        as(mod).moderate(i,false,"Одобрено");
+        assertTrue(as(other).card(i).stream().anyMatch(v -> v.contains("new.png")));
+        assertEquals(period(1,3),get(i,r).dates);
+        assertEquals(Stage.APPROVED,get(i,r).stage);
     }
     @Test void complaintModerationAndBlockingKeepHistory() {
         UUID i = listing(owner);
@@ -138,6 +241,8 @@ class GoodsServiceTest {
         assertThrows(IllegalArgumentException.class, () -> as(other).moderate(i,true,"скрыть"));
         as(mod).moderate(i,true,"Исправьте");
         assertThrows(IllegalArgumentException.class, () -> as(other).card(i));
+        assertThrows(IllegalArgumentException.class, () -> as(owner).resubmit(i));
+        as(owner).saveCard(i,m.items.get(i).card.withPresentation("Исправлено","new.png"));
         as(owner).resubmit(i);
         as(mod).moderate(i,false,"Одобрено");
         as(mod).resolve(i,c,"Исправлено");

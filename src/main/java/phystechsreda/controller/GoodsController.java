@@ -51,6 +51,7 @@ public final class GoodsController {
                 28 Подписаться/отписаться   29 Настроить уведомления
                 30 Ищу вещь   31 Ищут   32 Предложить вещь   33 Нашёл
                 34 Повторная проверка объявления   35 Перенести бронь события
+                36 Исправить описание или фото
                 Разделы: вещи, аренда, покупки, входящие, история, избранное, подписки, уведомления
                 Модерация: 40 Очередь   41 Закрыть спор   42 Скрыть   43 Одобрить   44 Заблокировать
                 45 Урегулировать спор о возврате вещи и залоге
@@ -159,14 +160,21 @@ public final class GoodsController {
             case "33" -> { UUID id = id("ID запроса «Ищу»"); yield change(s -> s.found(id)); }
             case "34" -> { UUID id = item(); yield change(s -> s.resubmit(id)); }
             case "35" -> { UUID id = request(); Period p = period(); yield change(s -> s.reschedule(id,p)); }
+            case "36" -> {
+                UUID id = item();
+                String description = read("Новое описание (пусто — сохранить текущее): ");
+                String photo = read("Новое фото (пусто — сохранить текущее): ");
+                yield change(s -> s.correctPresentation(id,description,photo));
+            }
             case "40" -> GoodsCatalog::moderation;
             case "41" -> { UUID i = optionalId("ID вещи (для задания — пусто): "), c = id("ID жалобы"); String why = read("Решение: "); yield change(s -> s.resolve(i,c,why)); }
             case "42","43" -> { UUID i = item(); String why = read("Причина: "); yield change(s -> s.moderate(i,cmd.equals("42"),why)); }
             case "44" -> { UUID id = id("ID пользователя"); String why = read("Причина: "); yield change(s -> s.block(id,why)); }
             case "45" -> {
                 UUID i = item(), c = id("ID жалобы"); String why = read("Решение по возврату: ");
-                boolean refund = yes("Залог возвращён арендатору?");
-                yield change(s -> s.settle(i,c,why,refund));
+                DepositDecision outcome = option("Залог: возвращён (RETURNED), предстоит вернуть (REFUND_DUE), удержан (RETAINED)",
+                        DepositDecision.class,false);
+                yield change(s -> s.settle(i,c,why,outcome));
             }
             case "вещи","аренда","покупки","входящие","история","избранное","подписки","уведомления" ->
                     s -> s.dashboard(cmd.toLowerCase(Locale.ROOT));

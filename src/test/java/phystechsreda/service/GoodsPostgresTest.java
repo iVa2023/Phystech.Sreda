@@ -68,6 +68,16 @@ class GoodsPostgresTest {
             assertEquals(1,requests.stream().filter(r -> r.stage == Stage.APPROVED).count());
             assertEquals(1,requests.stream().filter(r -> r.stage == Stage.DECLINED).count());
             assertFalse(state.members.get(seller).messages.isEmpty());
+            repo.transact(m -> {
+                new GoodsService(m,first,true,true,true,Clock.systemUTC()).moderate(item,true,"Исправьте фото");
+                return null;
+            });
+            new GoodsController(new Scanner(String.join("\n","36",item.toString(),"","updated.png","34",
+                    item.toString(),"esc")),repo,accounts).open(seller);
+            var corrected = new MarketplaceRepository(source).transact(m -> m.items.get(item));
+            assertTrue(corrected.moderatorHidden && corrected.awaitingReview);
+            assertEquals("updated.png",corrected.photo);
+            assertEquals("book.png",corrected.hiddenCard.photo());
         } finally {
             try (var c = source.getConnection();
                  var del = c.prepareStatement("DELETE FROM goods WHERE seller_id=?");

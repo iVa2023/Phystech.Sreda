@@ -80,9 +80,9 @@ public final class MarketplaceRepository {
                 items.put(i.id, new Snapshot(i.card, i.status, json.writeValueAsString(i)));
             }
         }
-        try (var s = c.createStatement(); var r = s.executeQuery("SELECT id,organizer_id,status,starts_at,location FROM events")) {
+        try (var s = c.createStatement(); var r = s.executeQuery("SELECT id,organizer_id,status,starts_at,ends_at,location FROM events")) {
             while (r.next()) state.events.put(r.getObject(1, UUID.class),
-                    new Event(r.getObject(2, UUID.class), r.getString(3), r.getString(4) + " " + r.getString(5)));
+                    new Event(r.getObject(2, UUID.class), r.getString(3), r.getString(4), r.getString(5), r.getString(6)));
         }
         try (var s = c.createStatement(); var r = s.executeQuery("SELECT id FROM tasks")) {
             while (r.next()) state.tasks.add(r.getObject(1, UUID.class));
