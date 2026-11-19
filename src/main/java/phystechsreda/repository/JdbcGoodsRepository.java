@@ -9,12 +9,15 @@ import javax.sql.DataSource;
 import phystechsreda.model.GoodListing;
 import phystechsreda.model.ListingStatus;
 
-public final class JdbcGoodsRepository extends JdbcListingRepository<GoodListing, GoodListing.Details> {
+public final class JdbcGoodsRepository
+        extends JdbcListingRepository<GoodListing, GoodListing.Details>
+        implements PublishableListingRepository<GoodListing, GoodListing.Details> {
     public JdbcGoodsRepository(DataSource source) {
         super(source, "goods", "seller_id", "title, description, category, condition, price",
                 "?, ?, ?, ?, ?", "status = 'PUBLISHED'", "status <> 'ARCHIVED'", "ARCHIVED", "");
     }
 
+    @Override
     public boolean publish(UUID id, UUID sellerId) {
         return changeStatus(id, sellerId, "PUBLISHED", "status = 'DRAFT'");
     }

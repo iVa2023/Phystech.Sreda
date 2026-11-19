@@ -15,27 +15,40 @@ import phystechsreda.controller.DefaultHomeController;
 import phystechsreda.controller.DefaultTaskController;
 import phystechsreda.controller.GoodsController;
 import phystechsreda.controller.HomeController;
+import phystechsreda.controller.MarketplaceController;
 import phystechsreda.controller.Screen;
 import phystechsreda.controller.Section;
 import phystechsreda.controller.TaskController;
+import phystechsreda.model.EventListing;
+import phystechsreda.model.GoodListing;
+import phystechsreda.model.TaskListing;
 import phystechsreda.repository.Database;
 import phystechsreda.repository.DealConfirmationChecker;
 import phystechsreda.repository.InMemoryAccountRepository;
 import phystechsreda.repository.InMemoryDealConfirmationChecker;
+import phystechsreda.repository.InMemoryEventsRepository;
+import phystechsreda.repository.InMemoryGoodsRepository;
 import phystechsreda.repository.InMemoryReviewRepository;
+import phystechsreda.repository.InMemoryTasksRepository;
 import phystechsreda.repository.InMemoryUserRepository;
 import phystechsreda.repository.JdbcDealConfirmationChecker;
+import phystechsreda.repository.JdbcEventsRepository;
+import phystechsreda.repository.JdbcGoodsRepository;
 import phystechsreda.repository.JdbcTasksRepository;
 import phystechsreda.repository.JdbcUserRepository;
+import phystechsreda.repository.ListingRepository;
 import phystechsreda.repository.MarketplaceRepository;
+import phystechsreda.repository.PublishableListingRepository;
 import phystechsreda.repository.UserRepository;
 import phystechsreda.service.Argon2PasswordHasher;
 import phystechsreda.service.AuthService;
 import phystechsreda.service.DefaultAccountService;
 import phystechsreda.service.DefaultAuthService;
+import phystechsreda.service.DefaultListingService;
 import phystechsreda.service.DefaultTaskService;
 import phystechsreda.service.EmailVerifier;
 import phystechsreda.service.GoodsService;
+import phystechsreda.service.ListingService;
 import phystechsreda.service.PasswordHasher;
 import phystechsreda.service.StubEmailVerifier;
 import phystechsreda.service.TaskService;
@@ -47,36 +60,51 @@ public class Main {
 
         DataSource source = connectToDatabase();
         if (source == null) {
-            screen.notice("База данных недоступна. Аккаунты хранятся в памяти до закрытия программы.");
+            screen.notice("База данных недоступна. Данные хранятся в памяти до закрытия программы.");
         }
         UserRepository repository = source == null
                 ? new InMemoryUserRepository() : new JdbcUserRepository(source);
         DealConfirmationChecker dealChecker = source == null
                 ? new InMemoryDealConfirmationChecker() : new JdbcDealConfirmationChecker(source);
+        PublishableListingRepository<GoodListing, GoodListing.Details> goodsRepository = source == null
+                ? new InMemoryGoodsRepository() : new JdbcGoodsRepository(source);
+        PublishableListingRepository<EventListing, EventListing.Details> eventsRepository = source == null
+                ? new InMemoryEventsRepository() : new JdbcEventsRepository(source);
+        ListingRepository<TaskListing, TaskListing.Details> tasksRepository = source == null
+                ? new InMemoryTasksRepository() : new JdbcTasksRepository(source);
         PasswordHasher passwordHasher = new Argon2PasswordHasher();
         EmailVerifier emailVerifier = new StubEmailVerifier();
 
         AuthService authService = new DefaultAuthService(repository, passwordHasher, emailVerifier);
         var profiles = new InMemoryAccountRepository();
         var accountService = new DefaultAccountService(profiles, new InMemoryReviewRepository(), dealChecker);
+        ListingService listingService = new DefaultListingService(
+                goodsRepository, eventsRepository, tasksRepository, profiles);
+        TaskService taskService = new DefaultTaskService(tasksRepository, profiles);
 
         String configuredModerator = env("ACCOUNT_MODERATOR_ID", "").strip();
         UUID moderatorId = configuredModerator.isEmpty() ? null : UUID.fromString(configuredModerator);
         MarketplaceRepository marketplace = source == null ? null : new MarketplaceRepository(source);
         GoodsController goods = marketplace == null ? null : new GoodsController(scanner, marketplace, profiles);
+        MarketplaceController listings = new MarketplaceController(listingService, accountService, scanner);
+
         HomeController homeController = new DefaultHomeController(
                 accountService, profiles, repository, emailVerifier, screen, moderatorId, goods);
-
-        TaskController taskController;
+        Section taskCatalog = user -> {
+            screen.open("Задания / Каталог");
+            listings.openTasksMenu(user.id());
+        };
+        TaskController taskController = new DefaultTaskController(taskService, taskCatalog, screen);
+        Section eventsSection = user -> {
+            screen.open("События");
+            listings.openEventsMenu(user.id());
+        };
         Section goodsSection;
         Section equipmentSection;
-        if (source == null) {
-            taskController = user -> screen.notice("Раздел заданий работает только с базой данных.");
+        if (goods == null) {
             goodsSection = user -> screen.notice("Барахолка работает только с базой данных.");
             equipmentSection = goodsSection;
         } else {
-            TaskService taskService = new DefaultTaskService(new JdbcTasksRepository(source), profiles);
-            taskController = new DefaultTaskController(taskService, screen);
             goodsSection = user -> {
                 screen.open("Барахолка");
                 goods.open(user.id());
@@ -88,8 +116,10 @@ public class Main {
             };
         }
 
-        String[] sectionTitles = {"Личный кабинет", "Задания", "Барахолка", "Оборудование для моего события"};
-        Section[] sections = {homeController::open, taskController::open, goodsSection, equipmentSection};
+        String[] sectionTitles = {
+                "Личный кабинет", "Задания", "Барахолка", "События", "Оборудование для моего события"};
+        Section[] sections = {
+                homeController::open, taskController::open, goodsSection, eventsSection, equipmentSection};
         ConsoleController controller = new DefaultConsoleController(
                 authService, homeController, sectionTitles, sections, screen);
 

@@ -9,12 +9,15 @@ import javax.sql.DataSource;
 import phystechsreda.model.EventListing;
 import phystechsreda.model.ListingStatus;
 
-public final class JdbcEventsRepository extends JdbcListingRepository<EventListing, EventListing.Details> {
+public final class JdbcEventsRepository
+        extends JdbcListingRepository<EventListing, EventListing.Details>
+        implements PublishableListingRepository<EventListing, EventListing.Details> {
     public JdbcEventsRepository(DataSource source) {
         super(source, "events", "organizer_id", "title, description, category, location, starts_at, ends_at, price",
                 "?, ?, ?, ?, ?, ?, ?", "status = 'PUBLISHED'", "status <> 'ARCHIVED'", "ARCHIVED", "");
     }
 
+    @Override
     public boolean publish(UUID id, UUID organizerId) {
         return changeStatus(id, organizerId, "PUBLISHED", "status = 'DRAFT'");
     }
