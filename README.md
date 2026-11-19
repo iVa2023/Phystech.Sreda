@@ -42,3 +42,34 @@ docker compose exec db psql -U sreda -d sreda -c "SELECT * FROM users;"
 ```
 docker compose down -v
 ```
+
+## Тестовые данные
+
+Файл `db/test_users.sql` добавляет 10 пользователей и 4 задания. Он выполняется сам при создании новой базы, сразу после `db/schema.sql`.
+
+В уже существующую базу его можно загрузить вручную:
+
+```
+docker compose exec -T db psql -U sreda -d sreda < db/test_users.sql
+```
+
+Повторный запуск ничего не дублирует. Чтобы новая база создавалась пустой, уберите строку с `test_users.sql` из `docker-compose.yml`.
+
+Почты: `user01@phystech.edu` … `user09@phystech.edu` и `moderator@phystech.edu`. Пароль у всех: `phystech123`.
+
+Чтобы `moderator@phystech.edu` получил права модератора, приложение запускают с его ID:
+
+```
+ACCOUNT_MODERATOR_ID=0-0-0-0-10 mvn -q compile exec:java -Dexec.mainClass=phystechsreda.Main
+```
+
+Задания:
+
+| ID | Статус | Заказчик | Исполнитель |
+|---|---|---|---|
+| `0-0-0-0-101` | завершено | `user01` | `user02` |
+| `0-0-0-0-102` | открыто, оплата | `user03` | — |
+| `0-0-0-0-103` | открыто, бартер | `user04` | — |
+| `0-0-0-0-104` | открыто, бесплатно | `user05` | — |
+
+ID можно вводить в коротком виде: `0-0-0-0-101` означает `00000000-0000-0000-0000-000000000101`. Завершённое задание нужно для проверки отзывов между `user01` и `user02`.
