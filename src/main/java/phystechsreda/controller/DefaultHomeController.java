@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Scanner;
 import java.util.Set;
 import java.util.UUID;
 import phystechsreda.model.AccountProfile;
@@ -21,50 +20,101 @@ import phystechsreda.service.AccountService;
 import phystechsreda.service.EmailVerifier;
 
 public final class DefaultHomeController implements HomeController {
+    private static final String[] EDIT_ITEMS = {
+            "Изменить имя",
+            "Изменить почту профиля",
+            "Подтвердить почту профиля",
+            "Изменить контакты",
+            "Указать общежитие и комнату",
+            "Изменить навыки и описание",
+            "Проверить допуск к сделке"};
+    private static final String[] REVIEW_ITEMS = {
+            "Оставить отзыв",
+            "Изменить свой отзыв",
+            "Запросить или подтвердить удаление отзыва"};
+    private static final String[] MODERATION_ITEMS = {
+            "Изменить статус и ограничения аккаунта",
+            "Изменить роли пользователя",
+            "Изменить токены доверия"};
+
     private final AccountService accounts;
     private final AccountRepository profiles;
     private final UserRepository users;
     private final EmailVerifier emailVerifier;
-    private final Scanner scanner;
+    private final Screen screen;
     private final UUID moderatorId;
 
     public DefaultHomeController(AccountService accounts, AccountRepository profiles,
                                  UserRepository users, EmailVerifier emailVerifier,
-                                 Scanner scanner, UUID moderatorId) {
+                                 Screen screen, UUID moderatorId) {
         this.accounts = Objects.requireNonNull(accounts);
         this.profiles = Objects.requireNonNull(profiles);
         this.users = Objects.requireNonNull(users);
         this.emailVerifier = Objects.requireNonNull(emailVerifier);
-        this.scanner = Objects.requireNonNull(scanner);
+        this.screen = Objects.requireNonNull(screen);
         this.moderatorId = moderatorId;
     }
 
     @Override
     public void open(User user) {
         initializeProfile(user);
+        UUID userId = user.id();
         while (true) {
-            printMenu(profiles.findByUserId(user.id()).orElseThrow());
-            String command;
-            try {
-                command = read("Действие: ");
-            } catch (InputCancelled e) {
-                return;
+            screen.open("Личный кабинет");
+            int choice;
+            if (isStaff(userId)) {
+                choice = screen.menu("Назад",
+                        "Мой профиль", "Изменить профиль", "Отзывы", "Найти пользователя", "Модерация");
+            } else {
+                choice = screen.menu("Назад",
+                        "Мой профиль", "Изменить профиль", "Отзывы", "Найти пользователя");
             }
-            try {
-                runAction(user.id(), command);
-            } catch (InputCancelled e) {
-                // Return to the account menu without saving partial input.
-            } catch (IllegalArgumentException | IllegalStateException e) {
-                System.out.println(e.getMessage());
+            switch (choice) {
+                case 1 -> perform(userId, "Мой профиль");
+                case 2 -> openSection(userId, "Изменить профиль", EDIT_ITEMS);
+                case 3 -> openSection(userId, "Отзывы", REVIEW_ITEMS);
+                case 4 -> perform(userId, "Найти пользователя");
+                case 5 -> openSection(userId, "Модерация", MODERATION_ITEMS);
+                default -> {
+                    return;
+                }
             }
         }
     }
 
+    private void openSection(UUID userId, String title, String[] items) {
+        while (true) {
+            screen.open("Личный кабинет / " + title);
+            int choice = screen.menu("Назад", items);
+            if (choice == 0) {
+                return;
+            }
+            perform(userId, items[choice - 1]);
+        }
+    }
+
+    private void perform(UUID userId, String action) {
+        screen.open("Личный кабинет / " + action);
+        try {
+            runAction(userId, action);
+        } catch (InputCancelled e) {
+            return;
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            System.out.println(e.getMessage());
+        }
+        screen.pause();
+    }
+
+    private boolean isStaff(UUID userId) {
+        Set<UserRole> roles = profiles.findByUserId(userId).orElseThrow().roles();
+        return roles.contains(UserRole.MODERATOR) || roles.contains(UserRole.DORM_ADMIN);
+    }
+
     private void runAction(UUID userId, String command) {
         switch (command) {
-            case "1" -> showProfile(userId, userId);
-            case "2" -> showProfile(userId, readTarget());
-            case "3" -> {
+            case "Мой профиль" -> showProfile(userId, userId);
+            case "Найти пользователя" -> showProfile(userId, readTarget());
+            case "Изменить имя" -> {
                 String name = read("Имя и фамилия: ");
                 if (name.isBlank()) {
                     throw new IllegalArgumentException("Укажите имя.");
@@ -72,9 +122,9 @@ public final class DefaultHomeController implements HomeController {
                 accounts.updateFullName(userId, name);
                 System.out.println("Имя сохранено.");
             }
-            case "4" -> updateEmail(userId);
-            case "5" -> verifyEmail(userId);
-            case "6" -> {
+            case "Изменить почту профиля" -> updateEmail(userId);
+            case "Подтвердить почту профиля" -> verifyEmail(userId);
+            case "Изменить контакты" -> {
                 String telegram = read("Telegram (можно оставить пустым): ");
                 String phone = read("Телефон (можно оставить пустым): ");
                 if (!phone.isEmpty() && !phone.matches("\\+7[0-9]{10}")) {
@@ -83,34 +133,34 @@ public final class DefaultHomeController implements HomeController {
                 accounts.updateContactInfo(userId, telegram, phone);
                 System.out.println("Контакты сохранены.");
             }
-            case "7" -> {
+            case "Указать общежитие и комнату" -> {
                 String building = read("Корпус или общежитие: ");
                 String room = read("Номер комнаты: ");
                 accounts.updateDormLocation(userId, building, room);
                 System.out.println("Адрес сохранён.");
             }
-            case "8" -> {
+            case "Изменить навыки и описание" -> {
                 Set<SkillTag> skills = readSet("Навыки", SkillTag.class);
                 accounts.updateSkills(userId, skills, read("Описание умений: "));
                 System.out.println("Навыки сохранены.");
             }
-            case "9" -> {
+            case "Проверить допуск к сделке" -> {
                 accounts.assertCanParticipateInDeal(userId, readYesNo("Нужна передача в общежитии? (да/нет): "));
                 System.out.println("Условия для участия выполнены.");
             }
-            case "10" -> leaveReview(userId);
-            case "11" -> {
+            case "Оставить отзыв" -> leaveReview(userId);
+            case "Изменить свой отзыв" -> {
                 UUID reviewId = readId("ID отзыва: ");
                 accounts.editOwnReview(userId, reviewId, readNumber("Оценка (1–5): "), read("Комментарий: "));
                 System.out.println("Отзыв обновлён.");
             }
-            case "12" -> {
+            case "Запросить или подтвердить удаление отзыва" -> {
                 boolean deleted = accounts.requestMutualReviewDeletion(userId, readId("ID отзыва: "));
                 System.out.println(deleted ? "Отзыв удалён." : "Запрос сохранён. Требуется согласие второй стороны.");
             }
-            case "13" -> updateStanding(userId);
-            case "14" -> updateRoles(userId);
-            case "15" -> adjustTokens(userId);
+            case "Изменить статус и ограничения аккаунта" -> updateStanding(userId);
+            case "Изменить роли пользователя" -> updateRoles(userId);
+            case "Изменить токены доверия" -> adjustTokens(userId);
             default -> System.out.println("Неизвестная команда.");
         }
     }
@@ -225,35 +275,6 @@ public final class DefaultHomeController implements HomeController {
         return target.id();
     }
 
-    private static void printMenu(AccountProfile profile) {
-        System.out.println("""
-
-                Личный кабинет
-                1. Мой профиль и рейтинг
-                2. Посмотреть профиль пользователя
-                3. Изменить имя
-                4. Изменить почту профиля
-                5. Подтвердить почту профиля
-                6. Изменить контакты
-                7. Указать общежитие и комнату
-                8. Изменить навыки и описание
-                9. Проверить допуск к сделке
-                10. Оставить отзыв
-                11. Изменить свой отзыв
-                12. Запросить или подтвердить удаление отзыва""");
-        boolean moderator = profile.roles().contains(UserRole.MODERATOR);
-        if (moderator) {
-            System.out.println("13. Изменить статус и ограничения аккаунта");
-        }
-        if (moderator || profile.roles().contains(UserRole.DORM_ADMIN)) {
-            System.out.println("14. Изменить роли пользователя");
-        }
-        if (moderator) {
-            System.out.println("15. Изменить токены доверия");
-        }
-        System.out.println("Введите esc, чтобы выйти из аккаунта или отменить текущее действие.");
-    }
-
     private <E extends Enum<E>> E readOption(String label, Class<E> type) {
         System.out.println(label + " — " + Arrays.toString(type.getEnumConstants()));
         return Enum.valueOf(type, read("Вариант: ").toUpperCase(Locale.ROOT));
@@ -288,15 +309,11 @@ public final class DefaultHomeController implements HomeController {
     }
 
     private String read(String prompt) {
-        System.out.print(prompt);
-        if (!scanner.hasNextLine()) {
+        String line = screen.read(prompt);
+        if (line == null) {
             throw new InputCancelled();
         }
-        String line = scanner.nextLine().strip();
-        if (line.equalsIgnoreCase("esc")) {
-            throw new InputCancelled();
-        }
-        return line;
+        return line.strip();
     }
 
     private static final class InputCancelled extends RuntimeException {

@@ -1,6 +1,5 @@
 package phystechsreda.controller;
 
-import java.util.Scanner;
 import java.util.function.Function;
 
 import phystechsreda.exception.AuthException;
@@ -10,50 +9,48 @@ import phystechsreda.model.User;
 import phystechsreda.service.AuthService;
 
 public class DefaultConsoleController implements ConsoleController {
-    private static final String BACK = "esc";
-
     private final AuthService authService;
     private final HomeController homeController;
-    private final Scanner scanner;
-    private boolean inputClosed;
+    private final TaskController taskController;
+    private final Screen screen;
 
-    public DefaultConsoleController(AuthService authService, HomeController homeController, Scanner scanner) {
+    public DefaultConsoleController(AuthService authService, HomeController homeController,
+                                    TaskController taskController, Screen screen) {
         if (authService == null) throw new NullPointerException("Принят null в качестве сервиса аутентификации!");
         if (homeController == null) throw new NullPointerException("Принят null в качестве контроллера аккаунта!");
-        if (scanner == null) throw new NullPointerException("Принят null в качестве сканера!");
+        if (taskController == null) throw new NullPointerException("Принят null в качестве контроллера заданий!");
+        if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         this.authService = authService;
         this.homeController = homeController;
-        this.scanner = scanner;
+        this.taskController = taskController;
+        this.screen = screen;
     }
 
     @Override
     public void run() {
-        System.out.println("Добро пожаловать в Физтех.Среду!");
-        System.out.println("Введите esc и нажмите Enter, чтобы вернуться назад или выйти из главного меню.");
-        while (!inputClosed) {
-            String command = readLine("""
-
-                Выберите действие:
-                1. Зарегистрироваться
-                2. Войти
-                esc. Выйти
-                """);
-            if (command == null || isBack(command)) {
+        while (true) {
+            screen.open("Физтех.Среда");
+            screen.line("Площадка объявлений для студентов МФТИ.");
+            screen.line("Введите номер пункта и нажмите Enter.");
+            screen.line("");
+            int choice = screen.menu("Выйти из программы", "Зарегистрироваться", "Войти");
+            if (choice == 0) {
                 break;
             }
-
-            switch (command.strip()) {
-                case "1" -> handleRegistration();
-                case "2" -> handleLogin();
-                default -> System.out.println("Неизвестная команда.");
+            if (choice == 1) {
+                handleRegistration();
+            } else {
+                handleLogin();
             }
         }
-        System.out.println();
-        System.out.println("До встречи!");
+        screen.open("Физтех.Среда");
+        screen.line("До встречи!");
     }
 
     private void handleRegistration() {
-        System.out.println("Регистрация. Введите esc, чтобы вернуться в главное меню.");
+        screen.open("Регистрация");
+        screen.line("Заполните анкету. Чтобы вернуться в меню, введите 0.");
+        screen.line("");
 
         String email = ask("Почта (@phystech.edu): ", authService::validateEmail);
         if (email == null) return;
@@ -71,9 +68,9 @@ public class DefaultConsoleController implements ConsoleController {
         if (phone == null) return;
 
         School[] schools = School.values();
-        System.out.println("Физтех-школа:");
+        screen.line("Физтех-школа:");
         for (int i = 0; i < schools.length; i++) {
-            System.out.println((i + 1) + ". " + schools[i].title());
+            screen.line(String.format("%3d  %s", i + 1, schools[i].title()));
         }
         School school = ask("Номер школы: ", line -> authService.validateSchool(toSchool(line, schools)));
         if (school == null) return;
@@ -84,44 +81,62 @@ public class DefaultConsoleController implements ConsoleController {
         try {
             User user = authService.register(new RegistrationData(
                     email, password, firstName, lastName, phone, school, course));
-            System.out.println("Регистрация завершена. Ваша почта: " + user.email());
-            if (user.emailVerified()) {
-                System.out.println("Почта подтверждена.");
-            }
-            homeController.open(user);
+            screen.notice("Регистрация завершена. Добро пожаловать, " + user.firstName() + "!");
+            openSections(user);
         } catch (AuthException e) {
-            System.out.println(e.getMessage());
+            screen.notice(e.getMessage());
         }
     }
 
     private void handleLogin() {
-        System.out.println("Вход. Введите esc, чтобы вернуться в главное меню.");
+        while (true) {
+            screen.open("Вход");
+            screen.line("Чтобы вернуться в меню, введите 0.");
+            screen.line("");
 
-        String email = readLine("Почта: ");
-        if (email == null || isBack(email)) return;
+            String email = screen.read("Почта: ");
+            if (email == null) return;
 
-        String password = readLine("Пароль: ");
-        if (password == null || isBack(password)) return;
+            String password = screen.read("Пароль: ");
+            if (password == null) return;
 
-        try {
-            User user = authService.login(email, password);
-            System.out.println("Вход выполнен. Добро пожаловать, " + user.firstName() + "!");
-            homeController.open(user);
-        } catch (AuthException e) {
-            System.out.println(e.getMessage());
+            try {
+                User user = authService.login(email, password);
+                screen.notice("Вход выполнен. Добро пожаловать, " + user.firstName() + "!");
+                openSections(user);
+                return;
+            } catch (AuthException e) {
+                screen.notice(e.getMessage());
+            }
+        }
+    }
+
+    private void openSections(User user) {
+        while (true) {
+            screen.open("Физтех.Среда — " + user.name());
+            int choice = screen.menu("Выйти из аккаунта", "Личный кабинет", "Задания");
+            if (choice == 0) {
+                screen.notice("Вы вышли из аккаунта.");
+                return;
+            }
+            if (choice == 1) {
+                homeController.open(user);
+            } else {
+                taskController.open(user);
+            }
         }
     }
 
     private <T> T ask(String prompt, Function<String, T> validator) {
         while (true) {
-            String line = readLine(prompt);
-            if (line == null || isBack(line)) {
+            String line = screen.read(prompt);
+            if (line == null) {
                 return null;
             }
             try {
                 return validator.apply(line);
             } catch (AuthException e) {
-                System.out.println(e.getMessage());
+                screen.line(e.getMessage());
             }
         }
     }
@@ -137,20 +152,5 @@ public class DefaultConsoleController implements ConsoleController {
         } catch (NumberFormatException e) {
             return -1;
         }
-    }
-
-    private boolean isBack(String line) {
-        return line.strip().equalsIgnoreCase(BACK);
-    }
-
-    private String readLine(String prompt) {
-        System.out.print(prompt);
-
-        if (!scanner.hasNextLine()) {
-            inputClosed = true;
-            return null;
-        }
-
-        return scanner.nextLine();
     }
 }
