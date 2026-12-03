@@ -483,9 +483,9 @@ public class GoodsService {
     public void moderate(UUID id, boolean hide, String reason) {
         require(moderator && !reason.isBlank(),"Нужны полномочия и причина.");
         Item i = item(id);
-        require(hide || i.awaitingReview,"Нет запроса на повторную проверку.");
         i.moderatorHidden = hide;
         i.hiddenCard = hide ? i.card : null;
+        i.hiddenReason = hide ? reason : null;
         i.awaitingReview = false;
         if (hide) declinePending(i,null); else announceAvailable(i,true);
         notify(i.owner,"Решение по объявлению " + id + ": " + reason,true);

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record TaskListing(UUID id, UUID customerId, UUID assigneeId, Details details,
-                          Status status, OffsetDateTime createdAt) {
+                          Status status, OffsetDateTime createdAt, String hiddenReason) {
     public enum Status {
         OPEN, REOPENED, IN_PROGRESS, IN_REVIEW, REWORK, DISPUTED, COMPLETED, CANCELLED
     }

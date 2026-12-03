@@ -1,5 +1,6 @@
 package phystechsreda.controller.auth;
 
+import java.util.Arrays;
 import java.util.function.Function;
 
 import phystechsreda.controller.account.HomeController;
@@ -16,10 +17,12 @@ public class DefaultConsoleController implements ConsoleController {
     private final HomeController homeController;
     private final String[] sectionTitles;
     private final Section[] sections;
+    private final Section moderation;
     private final Screen screen;
 
     public DefaultConsoleController(AuthService authService, HomeController homeController,
-                                    String[] sectionTitles, Section[] sections, Screen screen) {
+                                    String[] sectionTitles, Section[] sections, Section moderation,
+                                    Screen screen) {
         if (authService == null) throw new NullPointerException("Принят null в качестве сервиса аутентификации!");
         if (homeController == null) throw new NullPointerException("Принят null в качестве контроллера аккаунта!");
         if (sectionTitles == null) throw new NullPointerException("Принят null в качестве названий разделов!");
@@ -29,6 +32,7 @@ public class DefaultConsoleController implements ConsoleController {
         this.homeController = homeController;
         this.sectionTitles = sectionTitles;
         this.sections = sections;
+        this.moderation = moderation;
         this.screen = screen;
     }
 
@@ -119,15 +123,24 @@ public class DefaultConsoleController implements ConsoleController {
 
     private void openSections(User user) {
         homeController.prepare(user);
+        String[] titles = sectionTitles;
+        if (user.moderator() && moderation != null) {
+            titles = Arrays.copyOf(sectionTitles, sectionTitles.length + 1);
+            titles[sectionTitles.length] = "Модерация";
+        }
         while (true) {
             screen.open("Физтех.Среда — " + user.name());
-            int choice = screen.menu("Выйти из аккаунта", sectionTitles);
+            int choice = screen.menu("Выйти из аккаунта", titles);
             if (choice == 0) {
                 screen.notice("Вы вышли из аккаунта.");
                 return;
             }
             try {
-                sections[choice - 1].open(user);
+                if (choice > sections.length) {
+                    moderation.open(user);
+                } else {
+                    sections[choice - 1].open(user);
+                }
             } catch (RuntimeException e) {
                 screen.notice("В разделе произошла ошибка: " + e.getMessage());
             }

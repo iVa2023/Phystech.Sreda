@@ -14,16 +14,20 @@ import phystechsreda.controller.common.Dates;
 import phystechsreda.controller.common.Screen;
 import phystechsreda.controller.common.Section;
 import phystechsreda.controller.goods.GoodsController;
+import phystechsreda.controller.moderation.ModerationActions;
 import phystechsreda.model.auth.StoredUser;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.events.EventListing;
+import phystechsreda.model.moderation.ListingKind;
 import phystechsreda.repository.auth.UserRepository;
 import phystechsreda.service.events.EventService;
+import phystechsreda.service.moderation.ModerationService;
 
 public class DefaultEventController implements Section {
     private static final String TITLE = "События";
     private static final String FORM = "События / Событие — ";
+    private static final String SEARCH = "События / Поиск — ";
     private static final String[] CATEGORIES = {
             "Досуг и отдых", "Спорт", "Учёба и лекции", "Игры и кино", "Праздник", "Другое"};
 
@@ -35,16 +39,18 @@ public class DefaultEventController implements Section {
     private final EventService eventService;
     private final UserRepository users;
     private final GoodsController goods;
+    private final ModerationActions moderation;
     private final Screen screen;
 
-    public DefaultEventController(EventService eventService, UserRepository users,
-                                  GoodsController goods, Screen screen) {
+    public DefaultEventController(EventService eventService, UserRepository users, GoodsController goods,
+                                  ModerationService moderation, Screen screen) {
         if (eventService == null) throw new NullPointerException("Принят null в качестве сервиса событий!");
         if (users == null) throw new NullPointerException("Принят null в качестве хранилища пользователей!");
         if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         this.eventService = eventService;
         this.users = users;
         this.goods = goods;
+        this.moderation = new ModerationActions(moderation, screen);
         this.screen = screen;
     }
 
@@ -52,24 +58,25 @@ public class DefaultEventController implements Section {
     public void open(User user) {
         while (true) {
             screen.open(TITLE);
-            int choice = screen.menu("Назад", "Все события", "Создать событие", "Мои события");
+            int choice = screen.menu("Назад", "Все события", "Найти событие", "Создать событие", "Мои события");
             if (choice == 0) return;
             try {
-                if (choice == 1) showAll();
-                if (choice == 2) create(user);
-                if (choice == 3) showMine(user);
+                if (choice == 1) showCatalog(user, new Search(), "Все события");
+                if (choice == 2) search(user);
+                if (choice == 3) create(user);
+                if (choice == 4) showMine(user);
             } catch (IllegalArgumentException | IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
         }
     }
 
-    private void showAll() {
+    private void showCatalog(User user, Search search, String title) {
         while (true) {
-            List<EventListing> events = eventService.findUpcomingEvents();
-            screen.open(TITLE + " / Все события");
+            List<EventListing> events = eventService.findUpcomingEvents(search.word, search.category, search.onlyFree);
+            screen.open(TITLE + " / " + title);
             if (events.isEmpty()) {
-                screen.line("Ближайших событий пока нет.");
+                screen.line("Ничего не найдено.");
                 screen.pause();
                 return;
             }
@@ -80,11 +87,71 @@ public class DefaultEventController implements Section {
             }
             int choice = screen.menu("Назад", titles);
             if (choice == 0) return;
-            EventListing event = events.get(choice - 1);
-            screen.open(TITLE + " / " + event.details().title());
-            printCard(event);
-            screen.pause();
+            showEvent(user, events.get(choice - 1));
         }
+    }
+
+    private void showEvent(User user, EventListing event) {
+        String title = TITLE + " / " + event.details().title();
+        screen.open(title);
+        printCard(event);
+        screen.line("");
+        if (event.organizerId().equals(user.id()) && !user.moderator()) {
+            screen.pause();
+            return;
+        }
+        if (screen.menu("Назад", moderation.title(user)) == 1) {
+            moderation.perform(user, ListingKind.EVENT, event.id(), title);
+        }
+    }
+
+    private void search(User user) {
+        Search search = new Search();
+        int step = 1;
+        while (step >= 1 && step <= 3) {
+            boolean answered = switch (step) {
+                case 1 -> askWord(search);
+                case 2 -> askSearchCategory(search);
+                default -> askSearchPrice(search);
+            };
+            step = answered ? step + 1 : step - 1;
+        }
+        if (step > 3) showCatalog(user, search, "Поиск");
+    }
+
+    private boolean askWord(Search search) {
+        screen.open(SEARCH + "шаг 1 из 3");
+        screen.line("Какое слово искать в названии и описании?");
+        screen.line("Например: кино");
+        String word = screen.ask("искать любые события", line -> line);
+        if (word == null) return false;
+        search.word = word.isEmpty() ? null : word;
+        return true;
+    }
+
+    private boolean askSearchCategory(Search search) {
+        screen.open(SEARCH + "шаг 2 из 3");
+        screen.line("Какая категория нужна?");
+        screen.line("");
+        String[] titles = new String[CATEGORIES.length + 1];
+        titles[0] = "Любая категория";
+        for (int i = 0; i < CATEGORIES.length; i++) {
+            titles[i + 1] = CATEGORIES[i];
+        }
+        int choice = screen.menu("Назад", titles);
+        if (choice == 0) return false;
+        search.category = choice == 1 ? null : titles[choice - 1];
+        return true;
+    }
+
+    private boolean askSearchPrice(Search search) {
+        screen.open(SEARCH + "шаг 3 из 3");
+        screen.line("Показывать платные события?");
+        screen.line("");
+        int choice = screen.menu("Назад", "Да, все события", "Нет, только бесплатные");
+        if (choice == 0) return false;
+        search.onlyFree = choice == 2;
+        return true;
     }
 
     private void showMine(User user) {
@@ -99,8 +166,8 @@ public class DefaultEventController implements Section {
             String[] titles = new String[events.size()];
             for (int i = 0; i < titles.length; i++) {
                 EventListing event = events.get(i);
-                titles[i] = event.details().title() + " — " + statusTitle(event.status())
-                        + " — " + when(event.details());
+                String status = event.hiddenReason() == null ? statusTitle(event.status()) : "скрыто модератором";
+                titles[i] = event.details().title() + " — " + status + " — " + when(event.details());
             }
             int choice = screen.menu("Назад", titles);
             if (choice == 0) return;
@@ -112,6 +179,7 @@ public class DefaultEventController implements Section {
         screen.open(TITLE + " / " + event.details().title());
         printCard(event);
         screen.row("Статус", statusTitle(event.status()));
+        if (event.hiddenReason() != null) screen.row("Скрыто модератором", event.hiddenReason());
         screen.line("");
         List<String> actions = new ArrayList<>();
         if (event.status() != ListingStatus.ARCHIVED) {
@@ -382,6 +450,12 @@ public class DefaultEventController implements Section {
         } catch (NumberFormatException e) {
             return -1;
         }
+    }
+
+    private static class Search {
+        String word;
+        String category;
+        boolean onlyFree;
     }
 
     private static class EventDraft {

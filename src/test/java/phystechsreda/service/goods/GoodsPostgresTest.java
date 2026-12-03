@@ -1,9 +1,8 @@
 package phystechsreda.service.goods;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import phystechsreda.model.goods.Marketplace.*;
-import phystechsreda.repository.common.Database;
+import phystechsreda.support.TestDatabase;
 import phystechsreda.repository.goods.MarketplaceRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -11,10 +10,9 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-@EnabledIfEnvironmentVariable(named="GOODS_TEST_URL",matches=".+")
 class GoodsPostgresTest {
     @Test void concurrentAcceptsAndReload() throws Exception {
-        var source = Database.dataSource(System.getenv("GOODS_TEST_URL"),"postgres","");
+        var source = TestDatabase.source();
         UUID seller = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID();
         try (var c = source.getConnection(); var insert = c.prepareStatement("""
                 INSERT INTO users(id,name,email,phone,password_hash,school,course)

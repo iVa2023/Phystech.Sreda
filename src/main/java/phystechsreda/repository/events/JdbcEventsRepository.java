@@ -44,6 +44,6 @@ public final class JdbcEventsRepository
                 result.getObject("ends_at", OffsetDateTime.class), result.getBigDecimal("price"));
         return new EventListing(result.getObject("id", UUID.class), result.getObject("organizer_id", UUID.class),
                 details, ListingStatus.valueOf(result.getString("status")),
-                result.getObject("created_at", OffsetDateTime.class));
+                result.getObject("created_at", OffsetDateTime.class), result.getString("hidden_reason"));
     }
 }

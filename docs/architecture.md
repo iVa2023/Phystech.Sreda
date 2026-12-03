@@ -18,37 +18,42 @@
 | `tasks` | задания |
 | `goods` | барахолка |
 | `events` | события |
+| `moderation` | жалобы, скрытие объявлений и блокировка пользователей |
 
 ```
 phystechsreda
 ├── Main.java
 ├── controller
-│   ├── common   Dates, Screen, Section
-│   ├── auth     ConsoleController, DefaultConsoleController
-│   ├── account  DefaultHomeController, HomeController, StubHomeController
-│   ├── tasks    DefaultTaskController, TaskController
-│   ├── goods    GoodsController
-│   └── events   DefaultEventController
+│   ├── common     Dates, Screen, Section
+│   ├── auth       ConsoleController, DefaultConsoleController
+│   ├── account    DefaultHomeController, HomeController, StubHomeController
+│   ├── tasks      DefaultTaskController, TaskController
+│   ├── goods      GoodsController
+│   ├── events     DefaultEventController
+│   └── moderation ModerationActions, ModerationController
 ├── service
-│   ├── auth     Argon2PasswordHasher, AuthService, DefaultAuthService, EmailVerifier, PasswordHasher, StubEmailVerifier
-│   ├── account  AccountService, DefaultAccountService
-│   ├── tasks    DefaultTaskService, TaskService
-│   ├── goods    GoodsCatalog, GoodsService
-│   └── events   DefaultEventService, EventService
+│   ├── auth       Argon2PasswordHasher, AuthService, DefaultAuthService, EmailVerifier, PasswordHasher, StubEmailVerifier
+│   ├── account    AccountService, DefaultAccountService
+│   ├── tasks      DefaultTaskService, TaskService
+│   ├── goods      GoodsCatalog, GoodsService
+│   ├── events     DefaultEventService, EventService
+│   └── moderation DefaultModerationService, ModerationService
 ├── repository
-│   ├── common   Database, InMemoryListingRepository, JdbcListingRepository, ListingRepository, PublishableListingRepository
-│   ├── auth     InMemoryUserRepository, JdbcUserRepository, UserRepository
-│   ├── account  AccountRepository, DealConfirmationChecker, InMemoryAccountRepository, InMemoryDealConfirmationChecker, InMemoryReviewRepository, JdbcDealConfirmationChecker, ReviewRepository
-│   ├── tasks    InMemoryTasksRepository, JdbcTasksRepository
-│   ├── goods    JdbcGoodsRepository, MarketplaceRepository
-│   └── events   InMemoryEventsRepository, JdbcEventsRepository
+│   ├── common     Database, InMemoryListingRepository, JdbcListingRepository, ListingRepository, PublishableListingRepository
+│   ├── auth       InMemoryUserRepository, JdbcUserRepository, UserRepository
+│   ├── account    AccountRepository, DealConfirmationChecker, InMemoryAccountRepository, InMemoryDealConfirmationChecker, InMemoryReviewRepository, JdbcDealConfirmationChecker, ReviewRepository
+│   ├── tasks      InMemoryTasksRepository, JdbcTasksRepository
+│   ├── goods      JdbcGoodsRepository, MarketplaceRepository
+│   ├── events     InMemoryEventsRepository, JdbcEventsRepository
+│   └── moderation ComplaintRepository, InMemoryComplaintRepository, JdbcComplaintRepository
 ├── model
-│   ├── common   ListingStatus, SkillTag
-│   ├── auth     RegistrationData, School, StoredUser, User
-│   ├── account  AccountProfile, AccountStatus, ContactInfo, DormLocation, ModerationStanding, PublicAccountView, RestrictionType, Review, ReviewRole, UserRole
-│   ├── tasks    TaskCategory, TaskListing
-│   ├── goods    GoodListing, Marketplace
-│   └── events   EventListing
+│   ├── common     ListingStatus, SkillTag
+│   ├── auth       RegistrationData, School, StoredUser, User
+│   ├── account    AccountProfile, AccountStatus, ContactInfo, DormLocation, ModerationStanding, PublicAccountView, RestrictionType, Review, ReviewRole, UserRole
+│   ├── tasks      TaskCategory, TaskListing
+│   ├── goods      GoodListing, Marketplace
+│   ├── events     EventListing
+│   └── moderation Complaint, ListingKind, ModeratedListing
 └── exception
     └── AuthException
 ```
@@ -57,7 +62,7 @@ phystechsreda
 
 `InMemoryListingRepository` и `JdbcListingRepository` из `repository/common` — общие родители хранилищ заданий и событий. Наследники лежат в других папках, поэтому сами классы объявлены `public`, а методы, которые наследники переопределяют, — `protected`.
 
-Тесты барахолки лежат в `src/test/java/phystechsreda/service/goods`, в том же пакете, что и `GoodsService`.
+Тесты лежат в `src/test/java/phystechsreda` в тех же папках, что и проверяемые классы. Общие помощники для тестов — в `src/test/java/phystechsreda/support`.
 
 ## Модели и хранилище
 
@@ -187,9 +192,9 @@ public interface EmailVerifier {
 - Каждый раздел реализует интерфейс `Section` с одним методом `open(User user)`. `Main` собирает названия и разделы в два массива и передаёт их в `DefaultConsoleController`, поэтому новый раздел добавляется двумя строками в `Main`.
 - Перед показом меню разделов вызывается `HomeController.prepare(user)`: он создаёт профиль пользователя, если его ещё нет. Профиль нужен всем разделам, а не только кабинету.
 - Если раздел бросил необработанное исключение, меню разделов показывает его текст и продолжает работу.
-- Личный кабинет разбит на разделы: «Мой профиль», «Изменить профиль», «Отзывы», «Найти пользователя» и «Модерация» (её видят модератор и администратор общежития). Каждое действие открывается на чистом экране, после результата программа ждёт Enter и возвращается в свой раздел.
+- Личный кабинет разбит на разделы: «Мой профиль», «Изменить профиль», «Отзывы» и «Найти пользователя». Каждое действие открывается на чистом экране, после результата программа ждёт Enter и возвращается в свой раздел.
 - `Main` подключает `DefaultAccountService` с репозиториями профилей и отзывов в памяти. Для проверки завершённых заданий при доступной БД используется `JdbcDealConfirmationChecker`.
-- UUID первого модератора задаётся через `ACCOUNT_MODERATOR_ID`. UUID виден в пункте «Мой профиль и рейтинг».
+- Модератор определяется по `User.moderator()`, это колонка `users.is_moderator`. Для модератора `DefaultConsoleController` добавляет в главное меню пункт «Модерация», а `prepare` даёт профилю роль `MODERATOR`.
 - Все контроллеры читают ввод и рисуют экраны через один общий `Screen`, созданный в `Main`.
 
 ### Screen
@@ -278,7 +283,9 @@ public interface TaskService {
 
 ### Раздел «Задания» в консоли
 
-`DefaultTaskController` показывает меню: опубликовать задание и мои задания.
+`DefaultTaskController` показывает меню: все задания, найти задание, опубликовать задание и мои задания.
+
+«Все задания» — каталог открытых заданий других пользователей. Список отдаёт `TaskService.findOpenTasks(viewerId, word, category, reward)`: без своих заданий, без скрытых модератором и без заданий заблокированных пользователей. `null` в любом фильтре значит «не важно». «Найти задание» спрашивает слово, категорию и вид вознаграждения, а потом показывает тот же список с фильтрами. В карточке задания есть «Пожаловаться», у модератора — «Скрыть объявление».
 
 Публикация идёт по шагам, один вопрос на экран:
 
@@ -292,14 +299,15 @@ public interface TaskService {
 
 После пятого шага открывается экран проверки со всеми полями. Номер строки открывает её для изменения. На этом же экране заполняются необязательные поля: комната, нужные навыки (номерами из списка `SkillTag`) и минимальный рейтинг исполнителя с подсказкой о рейтинговой системе. Пункт `9` публикует задание, `0` закрывает форму без сохранения. Если сервис отклонил задание, ошибка показывается на экране проверки, черновик остаётся.
 
-«Мои задания» показывают по две строки на задание: название, затем статус, категорию, вознаграждение и срок.
+«Мои задания» показывают по две строки на задание: название, затем статус, категорию, вознаграждение и срок. Если задание скрыл модератор, третьей строкой выводится причина.
 
 Без базы данных задания хранятся в памяти (`InMemoryTasksRepository`) до закрытия программы.
 
 ## Барахолка
 
-`GoodsController` показывает меню из четырёх пунктов: все вещи, добавить вещь, мои вещи, заявки и сделки. Вещи и сделки выбираются по номеру в списке, идентификаторы на экран не выводятся.
+`GoodsController` показывает меню из пяти пунктов: все вещи, найти вещь, добавить вещь, мои вещи, заявки и сделки. Вещи и сделки выбираются по номеру в списке, идентификаторы на экран не выводятся.
 
+- Поиск вещей выполняет `GoodsCatalog.search(word, category, need)`: слово в названии или описании, категория и что нужно — аренда (`Offer.RENT`) или покупка (`Offer.SALE`).
 - Вещь добавляется по шагам с экраном проверки, как задание. Черновик формы хранится в `ItemDraft` внутри контроллера.
 - Каждое действие выполняется в одной транзакции `MarketplaceRepository.transact`: контроллер создаёт `GoodsCatalog` для текущего пользователя и вызывает его метод.
 - Для меню `GoodsCatalog` отдаёт готовые списки: `catalog()` — чужие видимые вещи, `ownItems()` — свои вещи, `deals()` — заявки и сделки, где пользователь владелец или заявитель. `state(item)` возвращает состояние вещи словами, `busyDates(item)` — занятые дни аренды, `person(id)` — имя, телефон и рейтинг участника.
@@ -310,10 +318,43 @@ public interface TaskService {
 
 `EventService` и `DefaultEventService` отвечают за события: создание черновика, изменение, публикацию, архив, список своих событий и список ближайших. В список ближайших попадают опубликованные события, которые ещё не закончились, по порядку начала. Сервис проверяет права организатора и поля события.
 
-`DefaultEventController` показывает три пункта: все события, создать событие, мои события.
+`DefaultEventController` показывает четыре пункта: все события, найти событие, создать событие, мои события. Каталог и поиск используют `EventService.findUpcomingEvents(word, category, onlyFree)`.
 
 - Событие создаётся по шагам: название, описание, категория, место, начало, длительность, стоимость участия. На экране проверки событие сохраняется черновиком или публикуется.
 - Из карточки своего события доступны изменение, публикация черновика, архив и аренда вещи для события. Аренду выполняет `GoodsController.rentForEvent`: пользователь выбирает вещь из сдаваемых в аренду и срок, заявка привязывается к событию.
 - Без базы данных события хранятся в памяти (`InMemoryEventsRepository`), а аренда вещей недоступна.
 
 Даты в барахолке и событиях читает и печатает класс `Dates`: дату можно ввести как `25.11`, дату со временем — как `25.11 19:00`; без года берётся текущий год.
+
+## Модерация
+
+Модератор — пользователь с `User.moderator() == true`. Все его действия проверяет `ModerationService` (`DefaultModerationService`).
+
+| Метод | Что делает |
+|---|---|
+| `complain(authorId, kind, listingId, reason)` | сохраняет жалобу; на своё объявление и второй раз на то же объявление жаловаться нельзя |
+| `findOpenComplaints(moderatorId)` | открытые жалобы |
+| `findListing(kind, listingId)` | название, описание, автор и причина скрытия объявления в виде `ModeratedListing` |
+| `hide(moderatorId, kind, listingId, reason)` | скрывает объявление и закрывает жалобы на него |
+| `restore(moderatorId, kind, listingId)` | возвращает объявление в каталог |
+| `closeComplaints(moderatorId, listingId, resolution)` | закрывает жалобы с решением, например «Жалоба отклонена» |
+| `findHidden(moderatorId)` | все скрытые задания, события и вещи |
+| `findUser(moderatorId, email)`, `findUser(userId)` | поиск пользователя |
+| `block(moderatorId, userId, reason)`, `unblock(moderatorId, userId)` | блокировка с причиной и разблокировка |
+
+- `ListingKind` — вид объявления: `TASK`, `GOOD` или `EVENT`. По нему сервис выбирает хранилище.
+- Задания и события скрываются через `ListingRepository.hide(id, reason)` и `restore(id)`: причина хранится в колонке `hidden_reason`. Каталоги показывают только объявления без причины.
+- Вещи скрываются старым методом барахолки `GoodsService.moderate`: он ставит `moderatorHidden` и теперь сохраняет причину в `Item.hiddenReason`.
+- Жалобы хранит `ComplaintRepository`: `JdbcComplaintRepository` с таблицей `complaints` или `InMemoryComplaintRepository` без базы.
+- Блокировка хранится в `users` (`UserRepository.block` и `unblock`). `DefaultAuthService.login` не пускает заблокированного и показывает причину (`AuthException` с кодом `ACCOUNT_BLOCKED`). Сервисы заданий и событий не показывают объявления заблокированных, барахолка — по `users.blocked_at`.
+- `ModerationController` — раздел «Модерация»: жалобы, скрытые объявления, пользователи. `ModerationActions` — пункт «Пожаловаться» или «Скрыть объявление» в карточках трёх разделов.
+- Модератор не может заблокировать себя и другого модератора.
+
+## Тесты
+
+Тесты на JUnit 5 лежат в `src/test/java/phystechsreda` в тех же папках, что и классы. Покрытие считает плагин JaCoCo при `mvn test`, отчёт — `target/site/jacoco/index.html`. `Main` исключён из отчёта.
+
+- `support/ConsoleTest` — родитель тестов консоли. `screen("1", "2", …)` создаёт `Screen`, который читает эти строки вместо клавиатуры, `output()` возвращает всё, что программа напечатала.
+- `support/TestUsers` — готовые пользователи и модераторы с постоянными id.
+- `support/TestDatabase` — подключение к тестовой базе (`docker compose --profile test up -d`, порт 5433, адрес можно сменить переменной `TEST_DB_URL`). Перед каждым тестом таблицы очищаются. Если база не запущена, тест пропускается.
+

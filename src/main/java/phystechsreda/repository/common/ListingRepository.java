@@ -16,4 +16,10 @@ public interface ListingRepository<T, D> {
     Optional<T> update(UUID id, UUID authorId, D details);
 
     boolean withdraw(UUID id, UUID authorId);
+
+    List<T> findHidden();
+
+    boolean hide(UUID id, String reason);
+
+    boolean restore(UUID id);
 }

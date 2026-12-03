@@ -29,4 +29,6 @@ public interface TaskService {
     TaskListing publish(User customer, TaskListing.Details details);
 
     List<TaskListing> findByCustomer(UUID customerId);
+
+    List<TaskListing> findOpenTasks(UUID viewerId, String word, String category, TaskListing.RewardKind reward);
 }

@@ -74,6 +74,35 @@ public abstract class InMemoryListingRepository<T, D> implements ListingReposito
         return transition(id, authorId, this::isEditable, this::withdrawn);
     }
 
+    @Override
+    public synchronized List<T> findHidden() {
+        return entries.values().stream()
+                .filter(entry -> hiddenReasonOf(entry) != null)
+                .sorted(newestFirst)
+                .toList();
+    }
+
+    @Override
+    public synchronized boolean hide(UUID id, String reason) {
+        Objects.requireNonNull(reason, "reason is null");
+        return changeHiddenReason(id, reason);
+    }
+
+    @Override
+    public synchronized boolean restore(UUID id) {
+        return changeHiddenReason(id, null);
+    }
+
+    private boolean changeHiddenReason(UUID id, String reason) {
+        Objects.requireNonNull(id, "id is null");
+        T existing = entries.get(id);
+        if (existing == null) {
+            return false;
+        }
+        entries.put(id, withHiddenReason(existing, reason));
+        return true;
+    }
+
     protected synchronized boolean transition(
             UUID id, UUID authorId, Predicate<T> allowed, UnaryOperator<T> mapper) {
         Objects.requireNonNull(id, "id is null");
@@ -101,4 +130,8 @@ public abstract class InMemoryListingRepository<T, D> implements ListingReposito
     protected abstract T withDetails(T existing, D details);
 
     protected abstract T withdrawn(T existing);
+
+    protected abstract String hiddenReasonOf(T entry);
+
+    protected abstract T withHiddenReason(T existing, String reason);
 }

@@ -25,7 +25,7 @@ public final class InMemoryTasksRepository
 
     @Override
     protected boolean isVisible(TaskListing entry) {
-        return isOpen(entry);
+        return isOpen(entry) && entry.hiddenReason() == null;
     }
 
     @Override
@@ -35,21 +35,33 @@ public final class InMemoryTasksRepository
 
     @Override
     protected TaskListing newEntry(UUID id, UUID authorId, TaskListing.Details details, OffsetDateTime createdAt) {
-        return new TaskListing(id, authorId, null, details, TaskListing.Status.OPEN, createdAt);
+        return new TaskListing(id, authorId, null, details, TaskListing.Status.OPEN, createdAt, null);
     }
 
     @Override
     protected TaskListing withDetails(TaskListing existing, TaskListing.Details details) {
         return new TaskListing(
                 existing.id(), existing.customerId(), existing.assigneeId(),
-                details, existing.status(), existing.createdAt());
+                details, existing.status(), existing.createdAt(), existing.hiddenReason());
     }
 
     @Override
     protected TaskListing withdrawn(TaskListing existing) {
         return new TaskListing(
                 existing.id(), existing.customerId(), null,
-                existing.details(), TaskListing.Status.CANCELLED, existing.createdAt());
+                existing.details(), TaskListing.Status.CANCELLED, existing.createdAt(),
+                existing.hiddenReason());
+    }
+
+    @Override
+    protected String hiddenReasonOf(TaskListing entry) {
+        return entry.hiddenReason();
+    }
+
+    @Override
+    protected TaskListing withHiddenReason(TaskListing existing, String reason) {
+        return new TaskListing(existing.id(), existing.customerId(), existing.assigneeId(),
+                existing.details(), existing.status(), existing.createdAt(), reason);
     }
 
     private static boolean isOpen(TaskListing task) {

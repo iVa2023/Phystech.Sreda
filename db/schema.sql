@@ -112,4 +112,19 @@ CREATE INDEX tasks_assignee_id_idx ON public.tasks(assignee_id);
 \endif
 ALTER TABLE public.goods ADD COLUMN IF NOT EXISTS marketplace JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS marketplace JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE public.goods ADD COLUMN IF NOT EXISTS hidden_reason TEXT;
+ALTER TABLE public.events ADD COLUMN IF NOT EXISTS hidden_reason TEXT;
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS hidden_reason TEXT;
+
+CREATE TABLE IF NOT EXISTS public.complaints (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    listing_kind VARCHAR(10) NOT NULL CHECK (listing_kind IN ('TASK', 'GOOD', 'EVENT')),
+    listing_id UUID NOT NULL,
+    author_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    reason TEXT NOT NULL CHECK (btrim(reason) <> ''),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolution TEXT,
+    moderator_id UUID REFERENCES public.users(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS complaints_listing_id_idx ON public.complaints(listing_id);
 COMMIT;

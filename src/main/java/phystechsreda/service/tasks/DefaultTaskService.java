@@ -8,28 +8,33 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import phystechsreda.model.account.AccountProfile;
+import phystechsreda.model.auth.StoredUser;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.SkillTag;
 import phystechsreda.model.tasks.TaskCategory;
 import phystechsreda.model.tasks.TaskListing;
 import phystechsreda.repository.account.AccountRepository;
+import phystechsreda.repository.auth.UserRepository;
 import phystechsreda.repository.common.ListingRepository;
 
 public class DefaultTaskService implements TaskService {
     private static final BigDecimal MAX_PRICE = new BigDecimal("9999999999.99");
     private static final BigDecimal MIN_RATING = BigDecimal.ONE;
     private static final BigDecimal MAX_RATING = BigDecimal.valueOf(5);
+    private static final int LIST_SIZE = 100;
 
     private final ListingRepository<TaskListing, TaskListing.Details> taskRepository;
     private final AccountRepository accountRepository;
+    private final UserRepository userRepository;
 
     public DefaultTaskService(ListingRepository<TaskListing, TaskListing.Details> taskRepository,
-                              AccountRepository accountRepository) {
-        if (taskRepository == null || accountRepository == null) {
+                              AccountRepository accountRepository, UserRepository userRepository) {
+        if (taskRepository == null || accountRepository == null || userRepository == null) {
             throw new IllegalArgumentException("Dependencies cannot be null");
         }
         this.taskRepository = taskRepository;
         this.accountRepository = accountRepository;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -175,6 +180,28 @@ public class DefaultTaskService implements TaskService {
             throw new IllegalArgumentException("customerId is null");
         }
         return taskRepository.findByAuthor(customerId);
+    }
+
+    @Override
+    public List<TaskListing> findOpenTasks(UUID viewerId, String word, String category,
+                                           TaskListing.RewardKind reward) {
+        List<TaskListing> found = new ArrayList<>();
+        for (TaskListing task : taskRepository.findVisible(LIST_SIZE, 0)) {
+            TaskListing.Details details = task.details();
+            String text = (details.title() + " " + details.description()).toLowerCase(Locale.ROOT);
+            if (task.customerId().equals(viewerId)) continue;
+            if (isBlocked(task.customerId())) continue;
+            if (word != null && !text.contains(word.toLowerCase(Locale.ROOT))) continue;
+            if (category != null && !category.equals(details.category())) continue;
+            if (reward != null && reward != details.rewardKind()) continue;
+            found.add(task);
+        }
+        return found;
+    }
+
+    private boolean isBlocked(UUID userId) {
+        Optional<StoredUser> user = userRepository.findById(userId);
+        return user.isPresent() && user.get().user().blocked();
     }
 
     private boolean isSkill(String name) {

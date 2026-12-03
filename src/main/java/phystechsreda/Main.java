@@ -4,7 +4,6 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Scanner;
-import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
@@ -17,6 +16,7 @@ import phystechsreda.controller.common.Screen;
 import phystechsreda.controller.common.Section;
 import phystechsreda.controller.events.DefaultEventController;
 import phystechsreda.controller.goods.GoodsController;
+import phystechsreda.controller.moderation.ModerationController;
 import phystechsreda.controller.tasks.DefaultTaskController;
 import phystechsreda.controller.tasks.TaskController;
 import phystechsreda.model.events.EventListing;
@@ -35,6 +35,9 @@ import phystechsreda.repository.common.PublishableListingRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
 import phystechsreda.repository.events.JdbcEventsRepository;
 import phystechsreda.repository.goods.MarketplaceRepository;
+import phystechsreda.repository.moderation.ComplaintRepository;
+import phystechsreda.repository.moderation.InMemoryComplaintRepository;
+import phystechsreda.repository.moderation.JdbcComplaintRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
 import phystechsreda.repository.tasks.JdbcTasksRepository;
 import phystechsreda.service.account.DefaultAccountService;
@@ -47,6 +50,8 @@ import phystechsreda.service.auth.StubEmailVerifier;
 import phystechsreda.service.events.DefaultEventService;
 import phystechsreda.service.events.EventService;
 import phystechsreda.service.goods.GoodsService;
+import phystechsreda.service.moderation.DefaultModerationService;
+import phystechsreda.service.moderation.ModerationService;
 import phystechsreda.service.tasks.DefaultTaskService;
 import phystechsreda.service.tasks.TaskService;
 
@@ -56,7 +61,10 @@ public class Main {
         Screen screen = new Screen(scanner, System.console() != null);
 
         DataSource source = connectToDatabase();
-        if (source == null) {
+        if (source != null && !isUpToDate(source)) {
+            source = null;
+            screen.notice("База данных устарела. Пересоздайте её командами из README. Пока данные хранятся в памяти.");
+        } else if (source == null) {
             screen.notice("База данных недоступна. Данные хранятся в памяти до закрытия программы.");
         }
         UserRepository repository = source == null
@@ -73,18 +81,22 @@ public class Main {
         AuthService authService = new DefaultAuthService(repository, passwordHasher, emailVerifier);
         var profiles = new InMemoryAccountRepository();
         var accountService = new DefaultAccountService(profiles, new InMemoryReviewRepository(), dealChecker);
-        EventService eventService = new DefaultEventService(eventsRepository, profiles);
-        TaskService taskService = new DefaultTaskService(tasksRepository, profiles);
+        EventService eventService = new DefaultEventService(eventsRepository, profiles, repository);
+        TaskService taskService = new DefaultTaskService(tasksRepository, profiles, repository);
+        ComplaintRepository complaints = source == null
+                ? new InMemoryComplaintRepository() : new JdbcComplaintRepository(source);
 
-        String configuredModerator = env("ACCOUNT_MODERATOR_ID", "").strip();
-        UUID moderatorId = configuredModerator.isEmpty() ? null : UUID.fromString(configuredModerator);
         MarketplaceRepository marketplace = openMarketplace(source, screen);
-        GoodsController goods = marketplace == null ? null : new GoodsController(screen, marketplace, profiles);
+        ModerationService moderationService = new DefaultModerationService(
+                complaints, repository, tasksRepository, eventsRepository, marketplace);
+        GoodsController goods = marketplace == null
+                ? null : new GoodsController(screen, marketplace, profiles, moderationService);
 
         HomeController homeController = new DefaultHomeController(
-                accountService, profiles, repository, emailVerifier, screen, moderatorId, goods);
-        TaskController taskController = new DefaultTaskController(taskService, screen);
-        Section eventsSection = new DefaultEventController(eventService, repository, goods, screen);
+                accountService, profiles, repository, emailVerifier, screen, goods);
+        TaskController taskController = new DefaultTaskController(taskService, repository, moderationService, screen);
+        Section eventsSection = new DefaultEventController(eventService, repository, goods, moderationService, screen);
+        Section moderationSection = new ModerationController(moderationService, screen);
         Section goodsSection = goods;
         if (goods == null) {
             goodsSection = user -> screen.notice("Барахолка недоступна: нужна запущенная и обновлённая база данных.");
@@ -93,7 +105,7 @@ public class Main {
         String[] sectionTitles = {"Личный кабинет", "Задания", "Барахолка", "События"};
         Section[] sections = {homeController::open, taskController::open, goodsSection, eventsSection};
         ConsoleController controller = new DefaultConsoleController(
-                authService, homeController, sectionTitles, sections, screen);
+                authService, homeController, sectionTitles, sections, moderationSection, screen);
 
         try (var timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory())) {
             if (marketplace != null) timer.scheduleWithFixedDelay(() -> {
@@ -125,6 +137,17 @@ public class Main {
         } catch (IllegalStateException e) {
             screen.notice("Барахолка недоступна: обновите базу данных, как описано в README.");
             return null;
+        }
+    }
+
+    private boolean isUpToDate(DataSource source) {
+        try (Connection connection = source.getConnection();
+             var statement = connection.createStatement()) {
+            statement.executeQuery("SELECT hidden_reason FROM tasks LIMIT 0").close();
+            statement.executeQuery("SELECT id FROM complaints LIMIT 0").close();
+            return true;
+        } catch (SQLException e) {
+            return false;
         }
     }
 

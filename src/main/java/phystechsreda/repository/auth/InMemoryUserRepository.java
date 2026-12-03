@@ -63,4 +63,25 @@ public class InMemoryUserRepository implements UserRepository {
         usersByPhone.put(phone, user);
         return user;
     }
+
+    @Override
+    public synchronized void block(UUID userId, UUID moderatorId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("reason is empty");
+        }
+        changeBlockReason(userId, reason);
+    }
+
+    @Override
+    public synchronized void unblock(UUID userId) {
+        changeBlockReason(userId, null);
+    }
+
+    private void changeBlockReason(UUID userId, String reason) {
+        StoredUser stored = findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("user not found"));
+        StoredUser changed = new StoredUser(stored.user().withBlockReason(reason), stored.passwordHash());
+        usersByEmail.put(changed.user().email(), changed);
+        usersByPhone.put(changed.user().phone(), changed);
+    }
 }

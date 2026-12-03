@@ -5,13 +5,17 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import phystechsreda.model.account.AccountProfile;
 import phystechsreda.model.account.RestrictionType;
+import phystechsreda.model.auth.StoredUser;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.events.EventListing;
 import phystechsreda.repository.account.AccountRepository;
+import phystechsreda.repository.auth.UserRepository;
 import phystechsreda.repository.common.PublishableListingRepository;
 
 public final class DefaultEventService implements EventService {
@@ -22,12 +26,14 @@ public final class DefaultEventService implements EventService {
 
     private final PublishableListingRepository<EventListing, EventListing.Details> events;
     private final AccountRepository accounts;
+    private final UserRepository users;
 
     public DefaultEventService(
             PublishableListingRepository<EventListing, EventListing.Details> events,
-            AccountRepository accounts) {
+            AccountRepository accounts, UserRepository users) {
         this.events = Objects.requireNonNull(events);
         this.accounts = Objects.requireNonNull(accounts);
+        this.users = Objects.requireNonNull(users);
     }
 
     @Override
@@ -89,15 +95,27 @@ public final class DefaultEventService implements EventService {
     }
 
     @Override
-    public List<EventListing> findUpcomingEvents() {
+    public List<EventListing> findUpcomingEvents(String word, String category, boolean onlyFree) {
         List<EventListing> upcoming = new ArrayList<>();
         for (EventListing event : events.findVisible(LIST_SIZE, 0)) {
-            OffsetDateTime finish = event.details().endsAt() == null
-                    ? event.details().startsAt() : event.details().endsAt();
-            if (finish.isAfter(OffsetDateTime.now())) upcoming.add(event);
+            EventListing.Details details = event.details();
+            OffsetDateTime finish = details.endsAt() == null ? details.startsAt() : details.endsAt();
+            String text = (details.title() + " " + details.description()).toLowerCase(Locale.ROOT);
+            boolean free = details.price() == null || details.price().signum() == 0;
+            if (!finish.isAfter(OffsetDateTime.now())) continue;
+            if (isBlocked(event.organizerId())) continue;
+            if (word != null && !text.contains(word.toLowerCase(Locale.ROOT))) continue;
+            if (category != null && !category.equals(details.category())) continue;
+            if (onlyFree && !free) continue;
+            upcoming.add(event);
         }
         upcoming.sort(Comparator.comparing((EventListing event) -> event.details().startsAt()));
         return upcoming;
+    }
+
+    private boolean isBlocked(UUID userId) {
+        Optional<StoredUser> user = users.findById(userId);
+        return user.isPresent() && user.get().user().blocked();
     }
 
     private void requireCanPublish(UUID userId) {

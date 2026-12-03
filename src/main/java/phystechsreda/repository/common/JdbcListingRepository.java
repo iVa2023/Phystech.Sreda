@@ -34,7 +34,7 @@ public abstract class JdbcListingRepository<T, D> implements ListingRepository<T
         this.visible = visible;
         this.editable = editable;
         this.withdrawnStatus = withdrawnStatus;
-        columns = "id, " + authorColumn + ", status, created_at, " + detailsColumns + additionalColumns;
+        columns = "id, " + authorColumn + ", status, created_at, hidden_reason, " + detailsColumns + additionalColumns;
     }
 
     @Override
@@ -63,7 +63,8 @@ public abstract class JdbcListingRepository<T, D> implements ListingRepository<T
         if (limit <= 0 || offset < 0) {
             throw new IllegalArgumentException("limit must be positive and offset non-negative");
         }
-        return query(select() + " WHERE " + visible + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        return query(select() + " WHERE " + visible + " AND hidden_reason IS NULL"
+                        + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
                 statement -> {
                     statement.setInt(1, limit);
                     statement.setInt(2, offset);
@@ -84,6 +85,36 @@ public abstract class JdbcListingRepository<T, D> implements ListingRepository<T
     @Override
     public boolean withdraw(UUID id, UUID authorId) {
         return changeStatus(id, authorId, withdrawnStatus, editable);
+    }
+
+    @Override
+    public List<T> findHidden() {
+        return query(select() + " WHERE hidden_reason IS NOT NULL ORDER BY created_at DESC, id DESC",
+                statement -> {
+                });
+    }
+
+    @Override
+    public boolean hide(UUID id, String reason) {
+        Objects.requireNonNull(reason, "reason is null");
+        return changeHiddenReason(id, reason);
+    }
+
+    @Override
+    public boolean restore(UUID id) {
+        return changeHiddenReason(id, null);
+    }
+
+    private boolean changeHiddenReason(UUID id, String reason) {
+        String sql = "UPDATE " + table + " SET hidden_reason = ? WHERE id = ?";
+        try (Connection connection = source.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, reason);
+            statement.setObject(2, id);
+            return statement.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw databaseError(e);
+        }
     }
 
     protected final boolean changeStatus(UUID id, UUID authorId, String status, String allowed) {

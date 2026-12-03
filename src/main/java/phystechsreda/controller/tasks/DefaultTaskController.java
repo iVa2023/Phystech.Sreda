@@ -9,42 +9,161 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import phystechsreda.controller.common.Screen;
+import phystechsreda.controller.moderation.ModerationActions;
+import phystechsreda.model.auth.StoredUser;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.SkillTag;
+import phystechsreda.model.moderation.ListingKind;
 import phystechsreda.model.tasks.TaskCategory;
 import phystechsreda.model.tasks.TaskListing;
+import phystechsreda.repository.auth.UserRepository;
+import phystechsreda.service.moderation.ModerationService;
 import phystechsreda.service.tasks.TaskService;
 
 public class DefaultTaskController implements TaskController {
+    private static final String TITLE = "Задания";
     private static final String FORM = "Задания / Новое задание — ";
+    private static final String SEARCH = "Задания / Поиск — ";
     private static final DateTimeFormatter INPUT_FORMAT = DateTimeFormatter.ofPattern("d.M.yyyy H:mm");
     private static final DateTimeFormatter OUTPUT_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
     private final TaskService taskService;
+    private final UserRepository users;
+    private final ModerationActions moderation;
     private final Screen screen;
 
-    public DefaultTaskController(TaskService taskService, Screen screen) {
+    public DefaultTaskController(TaskService taskService, UserRepository users,
+                                 ModerationService moderation, Screen screen) {
         if (taskService == null) throw new NullPointerException("Принят null в качестве сервиса заданий!");
+        if (users == null) throw new NullPointerException("Принят null в качестве хранилища пользователей!");
         if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         this.taskService = taskService;
+        this.users = users;
+        this.moderation = new ModerationActions(moderation, screen);
         this.screen = screen;
     }
 
     @Override
     public void open(User user) {
         while (true) {
-            screen.open("Задания");
-            int choice = screen.menu("Назад", "Опубликовать задание", "Мои задания");
+            screen.open(TITLE);
+            int choice = screen.menu("Назад", "Все задания", "Найти задание", "Опубликовать задание", "Мои задания");
             if (choice == 0) return;
             try {
-                if (choice == 1) publish(user);
-                if (choice == 2) showMyTasks(user);
-            } catch (IllegalStateException e) {
+                if (choice == 1) showCatalog(user, new Search(), "Все задания");
+                if (choice == 2) search(user);
+                if (choice == 3) publish(user);
+                if (choice == 4) showMyTasks(user);
+            } catch (IllegalArgumentException | IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
         }
+    }
+
+    private void showCatalog(User user, Search search, String title) {
+        while (true) {
+            List<TaskListing> tasks = taskService.findOpenTasks(user.id(), search.word, search.category, search.reward);
+            screen.open(TITLE + " / " + title);
+            if (tasks.isEmpty()) {
+                screen.line("Ничего не найдено.");
+                screen.pause();
+                return;
+            }
+            String[] titles = new String[tasks.size()];
+            for (int i = 0; i < titles.length; i++) {
+                TaskListing.Details details = tasks.get(i).details();
+                titles[i] = details.title() + " — "
+                        + rewardTitle(details.rewardKind(), details.price(), details.barterDescription())
+                        + " — до " + deadlineTitle(details.deadlineAt());
+            }
+            int choice = screen.menu("Назад", titles);
+            if (choice == 0) return;
+            showTask(user, tasks.get(choice - 1));
+        }
+    }
+
+    private void showTask(User user, TaskListing task) {
+        TaskListing.Details details = task.details();
+        screen.open(TITLE + " / " + details.title());
+        screen.row("Описание", details.description());
+        screen.row("Категория", details.category());
+        screen.row("Вознаграждение", rewardTitle(details.rewardKind(), details.price(), details.barterDescription()));
+        screen.row("Срок", "до " + deadlineTitle(details.deadlineAt()));
+        if (details.room() != null) screen.row("Комната", details.room());
+        if (!details.requiredSkills().isEmpty()) screen.row("Нужные навыки", skillTitles(details.requiredSkills()));
+        if (details.minRating() != null) screen.row("Рейтинг исполнителя", "не ниже " + details.minRating());
+        screen.row("Заказчик", customerTitle(task));
+        screen.line("");
+        int choice = screen.menu("Назад", moderation.title(user));
+        if (choice == 1) {
+            moderation.perform(user, ListingKind.TASK, task.id(), TITLE + " / " + details.title());
+        }
+    }
+
+    private void search(User user) {
+        Search search = new Search();
+        int step = 1;
+        while (step >= 1 && step <= 3) {
+            boolean answered = switch (step) {
+                case 1 -> askWord(search);
+                case 2 -> askSearchCategory(search);
+                default -> askSearchReward(search);
+            };
+            step = answered ? step + 1 : step - 1;
+        }
+        if (step > 3) showCatalog(user, search, "Поиск");
+    }
+
+    private boolean askWord(Search search) {
+        screen.open(SEARCH + "шаг 1 из 3");
+        screen.line("Какое слово искать в названии и описании?");
+        screen.line("Например: матан");
+        String word = screen.ask("искать любые задания", line -> line);
+        if (word == null) return false;
+        search.word = word.isEmpty() ? null : word;
+        return true;
+    }
+
+    private boolean askSearchCategory(Search search) {
+        screen.open(SEARCH + "шаг 2 из 3");
+        screen.line("Какая категория нужна?");
+        screen.line("");
+        TaskCategory[] categories = TaskCategory.values();
+        String[] titles = new String[categories.length + 1];
+        titles[0] = "Любая категория";
+        for (int i = 0; i < categories.length; i++) {
+            titles[i + 1] = categories[i].title();
+        }
+        int choice = screen.menu("Назад", titles);
+        if (choice == 0) return false;
+        search.category = choice == 1 ? null : titles[choice - 1];
+        return true;
+    }
+
+    private boolean askSearchReward(Search search) {
+        screen.open(SEARCH + "шаг 3 из 3");
+        screen.line("Какое вознаграждение интересует?");
+        screen.line("");
+        int choice = screen.menu("Назад", "Не важно", "Деньги", "Бартер", "Бесплатная помощь");
+        if (choice == 0) return false;
+        search.reward = null;
+        if (choice == 2) search.reward = TaskListing.RewardKind.PAID;
+        if (choice == 3) search.reward = TaskListing.RewardKind.BARTER;
+        if (choice == 4) search.reward = TaskListing.RewardKind.FREE;
+        return true;
+    }
+
+    private String customerTitle(TaskListing task) {
+        Optional<StoredUser> customer = users.findById(task.customerId());
+        if (customer.isEmpty()) return "неизвестен";
+        return customer.get().user().name() + ", " + customer.get().user().phone();
+    }
+
+    private String deadlineTitle(OffsetDateTime deadline) {
+        return deadline.atZoneSameInstant(ZoneId.systemDefault()).format(OUTPUT_FORMAT);
     }
 
     private void publish(User user) {
@@ -253,11 +372,13 @@ public class DefaultTaskController implements TaskController {
         }
         for (TaskListing task : tasks) {
             TaskListing.Details details = task.details();
-            String deadline = details.deadlineAt().atZoneSameInstant(ZoneId.systemDefault()).format(OUTPUT_FORMAT);
             screen.line(details.title());
             screen.line("  " + statusTitle(task.status()) + " | " + details.category() + " | "
                     + rewardTitle(details.rewardKind(), details.price(), details.barterDescription())
-                    + " | до " + deadline);
+                    + " | до " + deadlineTitle(details.deadlineAt()));
+            if (task.hiddenReason() != null) {
+                screen.line("  Скрыто модератором: " + task.hiddenReason());
+            }
         }
         screen.pause();
     }
@@ -339,6 +460,12 @@ public class DefaultTaskController implements TaskController {
         }
         if (price == null) return "оплата, цена договорная";
         return "оплата " + price.intValue() + " руб.";
+    }
+
+    private static class Search {
+        String word;
+        String category;
+        TaskListing.RewardKind reward;
     }
 
     private static class Draft {

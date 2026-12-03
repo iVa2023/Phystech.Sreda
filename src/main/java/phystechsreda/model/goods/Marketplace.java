@@ -76,6 +76,7 @@ public final class Marketplace {
         public int minimumRating;
         public boolean broken, sold, removed, moderatorHidden, awaitingReview;
         public Card hiddenCard;
+        public String hiddenReason;
         public List<Period> closed = new ArrayList<>();
         public Map<UUID, Request> requests = new LinkedHashMap<>();
         public Map<UUID, Complaint> complaints = new LinkedHashMap<>();

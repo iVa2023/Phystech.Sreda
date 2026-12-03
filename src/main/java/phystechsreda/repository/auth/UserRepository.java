@@ -14,4 +14,8 @@ public interface UserRepository {
     Optional<StoredUser> findById(UUID id);
 
     StoredUser insert(StoredUser user) throws AuthException;
+
+    void block(UUID userId, UUID moderatorId, String reason);
+
+    void unblock(UUID userId);
 }

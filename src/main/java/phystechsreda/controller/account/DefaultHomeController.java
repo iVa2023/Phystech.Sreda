@@ -9,8 +9,6 @@ import java.util.UUID;
 import phystechsreda.controller.common.Screen;
 import phystechsreda.controller.goods.GoodsController;
 import phystechsreda.model.account.AccountProfile;
-import phystechsreda.model.account.AccountStatus;
-import phystechsreda.model.account.ModerationStanding;
 import phystechsreda.model.account.RestrictionType;
 import phystechsreda.model.account.ReviewRole;
 import phystechsreda.model.account.UserRole;
@@ -34,28 +32,22 @@ public final class DefaultHomeController implements HomeController {
             "Оставить отзыв",
             "Изменить свой отзыв",
             "Запросить или подтвердить удаление отзыва"};
-    private static final String[] MODERATION_ITEMS = {
-            "Изменить статус и ограничения аккаунта",
-            "Изменить роли пользователя",
-            "Изменить токены доверия"};
 
     private final AccountService accounts;
     private final AccountRepository profiles;
     private final UserRepository users;
     private final EmailVerifier emailVerifier;
     private final Screen screen;
-    private final UUID moderatorId;
     private final GoodsController goods;
 
     public DefaultHomeController(AccountService accounts, AccountRepository profiles,
                                  UserRepository users, EmailVerifier emailVerifier,
-                                 Screen screen, UUID moderatorId, GoodsController goods) {
+                                 Screen screen, GoodsController goods) {
         this.accounts = Objects.requireNonNull(accounts);
         this.profiles = Objects.requireNonNull(profiles);
         this.users = Objects.requireNonNull(users);
         this.emailVerifier = Objects.requireNonNull(emailVerifier);
         this.screen = Objects.requireNonNull(screen);
-        this.moderatorId = moderatorId;
         this.goods = goods;
     }
 
@@ -65,20 +57,13 @@ public final class DefaultHomeController implements HomeController {
         UUID userId = user.id();
         while (true) {
             screen.open("Личный кабинет");
-            int choice;
-            if (isStaff(userId)) {
-                choice = screen.menu("Назад",
-                        "Мой профиль", "Изменить профиль", "Отзывы", "Найти пользователя", "Модерация");
-            } else {
-                choice = screen.menu("Назад",
-                        "Мой профиль", "Изменить профиль", "Отзывы", "Найти пользователя");
-            }
+            int choice = screen.menu("Назад",
+                    "Мой профиль", "Изменить профиль", "Отзывы", "Найти пользователя");
             switch (choice) {
                 case 1 -> perform(userId, "Мой профиль");
                 case 2 -> openSection(userId, "Изменить профиль", EDIT_ITEMS);
                 case 3 -> openSection(userId, "Отзывы", REVIEW_ITEMS);
                 case 4 -> perform(userId, "Найти пользователя");
-                case 5 -> openSection(userId, "Модерация", MODERATION_ITEMS);
                 default -> {
                     return;
                 }
@@ -107,11 +92,6 @@ public final class DefaultHomeController implements HomeController {
             System.out.println(e.getMessage());
         }
         screen.pause();
-    }
-
-    private boolean isStaff(UUID userId) {
-        Set<UserRole> roles = profiles.findByUserId(userId).orElseThrow().roles();
-        return roles.contains(UserRole.MODERATOR) || roles.contains(UserRole.DORM_ADMIN);
     }
 
     private void runAction(UUID userId, String command) {
@@ -162,9 +142,6 @@ public final class DefaultHomeController implements HomeController {
                 boolean deleted = accounts.requestMutualReviewDeletion(userId, readId("ID отзыва: "));
                 System.out.println(deleted ? "Отзыв удалён." : "Запрос сохранён. Требуется согласие второй стороны.");
             }
-            case "Изменить статус и ограничения аккаунта" -> updateStanding(userId);
-            case "Изменить роли пользователя" -> updateRoles(userId);
-            case "Изменить токены доверия" -> adjustTokens(userId);
             default -> System.out.println("Неизвестная команда.");
         }
     }
@@ -180,7 +157,7 @@ public final class DefaultHomeController implements HomeController {
         if (user.emailVerified()) {
             profile = accounts.verifyPhystechEmail(user.id());
         }
-        if (user.id().equals(moderatorId)) {
+        if (user.moderator()) {
             profiles.save(profile.withRoles(Set.of(UserRole.STUDENT, UserRole.MODERATOR)));
         }
     }
@@ -243,37 +220,6 @@ public final class DefaultHomeController implements HomeController {
         var review = accounts.leaveReview(authorId, target, dealId, role,
                 readNumber("Оценка (1–5): "), read("Комментарий: "));
         System.out.println("Отзыв сохранён. ID: " + review.id());
-    }
-
-    private void updateStanding(UUID moderatorId) {
-        requireRole(moderatorId, UserRole.MODERATOR);
-        UUID target = readTarget();
-        AccountStatus status = readOption("Статус аккаунта", AccountStatus.class);
-        String reason = read("Причина: ");
-        Set<RestrictionType> restrictions = readSet("Ограничения", RestrictionType.class);
-        accounts.updateModerationStanding(moderatorId, target, new ModerationStanding(status, reason, restrictions));
-        System.out.println("Статус аккаунта обновлён.");
-    }
-
-    private void updateRoles(UUID actorId) {
-        requireRole(actorId, UserRole.MODERATOR, UserRole.DORM_ADMIN);
-        UUID target = readTarget();
-        accounts.updateUserRoles(actorId, target, readSet("Роли", UserRole.class));
-        System.out.println("Роли обновлены.");
-    }
-
-    private void adjustTokens(UUID actorId) {
-        requireRole(actorId, UserRole.MODERATOR);
-        UUID target = readTarget();
-        int delta = readNumber("Изменение количества токенов (например 5 или -3): ");
-        System.out.println("Токены доверия: " + accounts.adjustTrustTokens(target, delta).trustTokens());
-    }
-
-    private void requireRole(UUID userId, UserRole... roles) {
-        Set<UserRole> current = profiles.findByUserId(userId).orElseThrow().roles();
-        if (Arrays.stream(roles).noneMatch(current::contains)) {
-            throw new IllegalStateException("Недостаточно прав для этой команды.");
-        }
     }
 
     private UUID readTarget() {

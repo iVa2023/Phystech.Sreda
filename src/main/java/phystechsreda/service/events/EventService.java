@@ -15,5 +15,5 @@ public interface EventService {
 
     List<EventListing> findMyEvents(UUID organizerId);
 
-    List<EventListing> findUpcomingEvents();
+    List<EventListing> findUpcomingEvents(String word, String category, boolean onlyFree);
 }

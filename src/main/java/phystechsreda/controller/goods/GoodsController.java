@@ -12,6 +12,7 @@ import java.util.function.Function;
 import phystechsreda.controller.common.Dates;
 import phystechsreda.controller.common.Screen;
 import phystechsreda.controller.common.Section;
+import phystechsreda.controller.moderation.ModerationActions;
 import phystechsreda.model.account.AccountProfile;
 import phystechsreda.model.account.AccountStatus;
 import phystechsreda.model.account.UserRole;
@@ -26,14 +27,17 @@ import phystechsreda.model.goods.Marketplace.Period;
 import phystechsreda.model.goods.Marketplace.Request;
 import phystechsreda.model.goods.Marketplace.Stage;
 import phystechsreda.model.goods.Marketplace.Terms;
+import phystechsreda.model.moderation.ListingKind;
 import phystechsreda.repository.account.AccountRepository;
 import phystechsreda.repository.goods.MarketplaceRepository;
 import phystechsreda.service.goods.GoodsCatalog;
 import phystechsreda.service.goods.GoodsCatalog.Deal;
+import phystechsreda.service.moderation.ModerationService;
 
 public final class GoodsController implements Section {
     private static final String TITLE = "Барахолка";
     private static final String FORM = "Барахолка / Вещь — ";
+    private static final String SEARCH = "Барахолка / Поиск — ";
     private static final String NONE = "—";
     private static final String[] CATEGORIES = {
             "Техника", "Мебель", "Книги и учёба", "Одежда", "Спорт", "Посуда и быт", "Другое"};
@@ -60,28 +64,32 @@ public final class GoodsController implements Section {
     private final Screen screen;
     private final MarketplaceRepository repository;
     private final AccountRepository profiles;
+    private final ModerationActions moderation;
     private final Clock clock = Clock.systemDefaultZone();
 
-    public GoodsController(Screen screen, MarketplaceRepository repository, AccountRepository profiles) {
+    public GoodsController(Screen screen, MarketplaceRepository repository, AccountRepository profiles,
+                           ModerationService moderation) {
         if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         if (repository == null) throw new NullPointerException("Принят null в качестве хранилища барахолки!");
         if (profiles == null) throw new NullPointerException("Принят null в качестве хранилища профилей!");
         this.screen = screen;
         this.repository = repository;
         this.profiles = profiles;
+        this.moderation = new ModerationActions(moderation, screen);
     }
 
     @Override
     public void open(User user) {
         while (true) {
             screen.open(TITLE);
-            int choice = screen.menu("Назад", "Все вещи", "Добавить вещь", "Мои вещи", "Заявки и сделки");
+            int choice = screen.menu("Назад", "Все вещи", "Найти вещь", "Добавить вещь", "Мои вещи", "Заявки и сделки");
             if (choice == 0) return;
             try {
-                if (choice == 1) showCatalog(user);
-                if (choice == 2) addItem(user);
-                if (choice == 3) showMyItems(user);
-                if (choice == 4) showDeals(user);
+                if (choice == 1) showCatalog(user, new Search(), "Все вещи");
+                if (choice == 2) search(user);
+                if (choice == 3) addItem(user);
+                if (choice == 4) showMyItems(user);
+                if (choice == 5) showDeals(user);
             } catch (IllegalArgumentException | IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
@@ -115,19 +123,19 @@ public final class GoodsController implements Section {
         rent(user, items.get(choice - 1).id, eventId);
     }
 
-    private void showCatalog(User user) {
+    private void showCatalog(User user, Search search, String title) {
         while (true) {
             List<Item> items = new ArrayList<>();
             List<String> titles = new ArrayList<>();
             change(user.id(), catalog -> {
-                for (Item item : catalog.catalog()) {
+                for (Item item : catalog.search(search.word, search.category, search.need)) {
                     items.add(item);
                     titles.add(item.card.title() + " — " + offerTitle(item.card) + " — " + catalog.state(item));
                 }
             });
-            screen.open(TITLE + " / Все вещи");
+            screen.open(TITLE + " / " + title);
             if (items.isEmpty()) {
-                screen.line("Пока никто не выставил вещи.");
+                screen.line("Ничего не найдено.");
                 screen.pause();
                 return;
             }
@@ -145,14 +153,68 @@ public final class GoodsController implements Section {
         List<String> actions = new ArrayList<>();
         if (card.offer() != Offer.SALE) actions.add(RENT);
         if (card.offer() != Offer.RENT) actions.add(BUY);
+        actions.add(moderation.title(user));
         int choice = screen.menu("Назад", actions.toArray(new String[0]));
         if (choice == 0) return;
         if (actions.get(choice - 1).equals(RENT)) {
             rent(user, itemId, null);
+        } else if (choice == actions.size()) {
+            moderation.perform(user, ListingKind.GOOD, itemId, TITLE + " / " + card.title());
         } else {
             change(user.id(), catalog -> catalog.request(itemId, Action.BUY, null, null, null));
             screen.notice("Заявка на покупку отправлена владельцу. Следите за ней в пункте «Заявки и сделки».");
         }
+    }
+
+    private void search(User user) {
+        Search search = new Search();
+        int step = 1;
+        while (step >= 1 && step <= 3) {
+            boolean answered = switch (step) {
+                case 1 -> askWord(search);
+                case 2 -> askSearchCategory(search);
+                default -> askNeed(search);
+            };
+            step = answered ? step + 1 : step - 1;
+        }
+        if (step > 3) showCatalog(user, search, "Поиск");
+    }
+
+    private boolean askWord(Search search) {
+        screen.open(SEARCH + "шаг 1 из 3");
+        screen.line("Какое слово искать в названии и описании?");
+        screen.line("Например: чайник");
+        String word = screen.ask("искать любые вещи", line -> line);
+        if (word == null) return false;
+        search.word = word.isEmpty() ? null : word;
+        return true;
+    }
+
+    private boolean askSearchCategory(Search search) {
+        screen.open(SEARCH + "шаг 2 из 3");
+        screen.line("Какая категория нужна?");
+        screen.line("");
+        String[] titles = new String[CATEGORIES.length + 1];
+        titles[0] = "Любая категория";
+        for (int i = 0; i < CATEGORIES.length; i++) {
+            titles[i + 1] = CATEGORIES[i];
+        }
+        int choice = screen.menu("Назад", titles);
+        if (choice == 0) return false;
+        search.category = choice == 1 ? null : titles[choice - 1];
+        return true;
+    }
+
+    private boolean askNeed(Search search) {
+        screen.open(SEARCH + "шаг 3 из 3");
+        screen.line("Что хотите сделать с вещью?");
+        screen.line("");
+        int choice = screen.menu("Назад", "Не важно", "Взять в аренду", "Купить");
+        if (choice == 0) return false;
+        search.need = null;
+        if (choice == 2) search.need = Offer.RENT;
+        if (choice == 3) search.need = Offer.SALE;
+        return true;
     }
 
     private void rent(User user, UUID itemId, UUID eventId) {
@@ -558,6 +620,9 @@ public final class GoodsController implements Section {
         if (card.minimumRating() > 0) screen.row("Кому отдаёт", "получателям с рейтингом не ниже " + card.minimumRating());
         screen.row("Владелец", view.owner());
         screen.row("Сейчас", view.state());
+        if (view.item().moderatorHidden && view.item().hiddenReason != null) {
+            screen.row("Причина скрытия", view.item().hiddenReason);
+        }
         for (Period period : view.busy()) {
             screen.row("Занята", periodTitle(period));
         }
@@ -685,6 +750,12 @@ public final class GoodsController implements Section {
     }
 
     private record DealView(Item item, Request request, String owner, String applicant) {
+    }
+
+    private static class Search {
+        String word;
+        String category;
+        Offer need;
     }
 
     private static class ItemDraft {

@@ -11,13 +11,19 @@ public class AuthException extends RuntimeException {
         INVALID_COURSE,
         EMAIL_TAKEN,
         PHONE_TAKEN,
-        INVALID_CREDENTIALS
+        INVALID_CREDENTIALS,
+        ACCOUNT_BLOCKED
     }
 
     private final Code code;
 
     public AuthException(Code code) {
         super(getMessageForCode(code));
+        this.code = code;
+    }
+
+    public AuthException(Code code, String details) {
+        super(getMessageForCode(code) + " " + details);
         this.code = code;
     }
 
@@ -39,6 +45,7 @@ public class AuthException extends RuntimeException {
             case EMAIL_TAKEN -> "Эта почта уже зарегистрирована";
             case PHONE_TAKEN -> "Этот телефон уже зарегистрирован";
             case INVALID_CREDENTIALS -> "Неверная почта или пароль";
+            case ACCOUNT_BLOCKED -> "Аккаунт заблокирован модератором. Причина:";
         };
     }
 }

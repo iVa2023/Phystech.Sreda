@@ -98,6 +98,34 @@ public class JdbcUserRepository implements UserRepository {
         }
     }
 
+    @Override
+    public void block(UUID userId, UUID moderatorId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("reason is empty");
+        }
+        update("UPDATE users SET blocked_at = CURRENT_TIMESTAMP, blocked_by = ?, block_reason = ? WHERE id = ?",
+                moderatorId, reason, userId);
+    }
+
+    @Override
+    public void unblock(UUID userId) {
+        update("UPDATE users SET blocked_at = NULL, blocked_by = NULL, block_reason = NULL WHERE id = ?", userId);
+    }
+
+    private void update(String sql, Object... values) {
+        try (Connection connection = source.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < values.length; i++) {
+                statement.setObject(i + 1, values[i]);
+            }
+            if (statement.executeUpdate() != 1) {
+                throw new IllegalArgumentException("user not found");
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("database error", e);
+        }
+    }
+
     private Optional<StoredUser> findOne(String sql, Object value) {
         try (Connection connection = source.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -122,7 +150,8 @@ public class JdbcUserRepository implements UserRepository {
         int course = rs.getInt("course");
         boolean verified = rs.getBoolean("email_verified");
         if (unifiedName) {
-            return new User(id, email, rs.getString("name"), phone, school, course, verified);
+            return new User(id, email, rs.getString("name"), phone, school, course, verified,
+                    rs.getBoolean("is_moderator"), rs.getString("block_reason"));
         }
         return new User(id, email, rs.getString("first_name"), rs.getString("last_name"),
                 phone, school, course, verified);

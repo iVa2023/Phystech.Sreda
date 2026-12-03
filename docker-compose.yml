@@ -12,5 +12,19 @@ services:
       - ./db/test_users.sql:/docker-entrypoint-initdb.d/test_users.sql
       - pgdata:/var/lib/postgresql/data
 
+  test-db:
+    image: postgres:17
+    profiles: ["test"]
+    environment:
+      POSTGRES_DB: sreda_test
+      POSTGRES_USER: sreda
+      POSTGRES_PASSWORD: sreda
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    tmpfs:
+      - /var/lib/postgresql/data
+
 volumes:
   pgdata:

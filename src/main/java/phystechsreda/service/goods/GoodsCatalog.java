@@ -21,6 +21,18 @@ public final class GoodsCatalog extends GoodsService {
         }
         return rows;
     }
+    public List<Item> search(String word, String category, Offer need) {
+        List<Item> rows = new ArrayList<>();
+        for (Item i : catalog()) {
+            String text = (i.card.title() + " " + i.card.description()).toLowerCase(Locale.ROOT);
+            if (word != null && !text.contains(word.toLowerCase(Locale.ROOT))) continue;
+            if (category != null && !category.equals(i.card.category())) continue;
+            if (need == Offer.RENT && i.card.offer() == Offer.SALE) continue;
+            if (need == Offer.SALE && i.card.offer() == Offer.RENT) continue;
+            rows.add(i);
+        }
+        return rows;
+    }
     public List<Item> ownItems() {
         List<Item> rows = new ArrayList<>();
         for (Item i : market.items.values()) {

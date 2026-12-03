@@ -134,6 +134,9 @@ public class DefaultAuthService implements AuthService {
         if (!passwordHasher.matches(password, storedUser.passwordHash())) {
             throw new AuthException(AuthException.Code.INVALID_CREDENTIALS);
         }
+        if (storedUser.user().blocked()) {
+            throw new AuthException(AuthException.Code.ACCOUNT_BLOCKED, storedUser.user().blockReason());
+        }
 
         return storedUser.user();
     }
