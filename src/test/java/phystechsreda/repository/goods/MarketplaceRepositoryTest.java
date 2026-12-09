@@ -6,9 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -22,9 +27,11 @@ import phystechsreda.model.goods.Marketplace.Member;
 import phystechsreda.model.goods.Marketplace.Offer;
 import phystechsreda.model.goods.Marketplace.Period;
 import phystechsreda.model.goods.Marketplace.Terms;
+import phystechsreda.model.notifications.Notification;
 import phystechsreda.repository.auth.JdbcUserRepository;
 import phystechsreda.repository.common.Database;
 import phystechsreda.repository.events.JdbcEventsRepository;
+import phystechsreda.repository.notifications.JdbcNotificationRepository;
 import phystechsreda.service.goods.GoodsService;
 import phystechsreda.support.TestDatabase;
 import phystechsreda.support.TestUsers;
@@ -52,6 +59,28 @@ class MarketplaceRepositoryTest {
             as(market, owner).publish(id);
             return id;
         });
+    }
+
+    private void setMarketplace(DataSource source, String json) throws SQLException {
+        try (Connection connection = source.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "UPDATE users SET marketplace = ?::jsonb WHERE id = ?")) {
+            statement.setString(1, json);
+            statement.setObject(2, owner);
+            statement.executeUpdate();
+        }
+    }
+
+    private String marketplace(DataSource source) throws SQLException {
+        try (Connection connection = source.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT marketplace::text FROM users WHERE id = ?")) {
+            statement.setObject(1, owner);
+            try (ResultSet result = statement.executeQuery()) {
+                result.next();
+                return result.getString(1);
+            }
+        }
     }
 
     @Test
@@ -111,11 +140,11 @@ class MarketplaceRepositoryTest {
     @Test
     void memberChangesAreSaved() {
         MarketplaceRepository repository = new MarketplaceRepository(prepare());
-        repository.transact(market -> market.members.get(renter).subscriptions.add("палатка"));
+        repository.transact(market -> market.members.get(renter).blocked = true);
 
         Member member = repository.transact(market -> market.members.get(renter));
 
-        assertTrue(member.subscriptions.contains("палатка"));
+        assertTrue(member.blocked);
     }
 
     @Test
@@ -129,6 +158,48 @@ class MarketplaceRepositoryTest {
 
         boolean empty = repository.transact(market -> market.items.isEmpty());
         assertTrue(empty);
+    }
+
+    @Test
+    void messagesGoToCommonInbox() {
+        DataSource source = prepare();
+        MarketplaceRepository repository = new MarketplaceRepository(source);
+
+        repository.transact(market -> market.members.get(owner).messages.add("Вещь «Палатка»: снова свободна"));
+
+        List<Notification> inbox = new JdbcNotificationRepository(source).findByUser(owner);
+        assertEquals(1, inbox.size());
+        assertEquals("Вещь «Палатка»: снова свободна", inbox.getFirst().text());
+        assertFalse(inbox.getFirst().read());
+        boolean empty = repository.transact(market -> market.members.get(owner).messages.isEmpty());
+        assertTrue(empty);
+    }
+
+    @Test
+    void failedOperationSendsNoMessages() {
+        DataSource source = prepare();
+        MarketplaceRepository repository = new MarketplaceRepository(source);
+
+        assertThrows(IllegalArgumentException.class, () -> repository.transact(market -> {
+            market.members.get(owner).messages.add("Не отправится");
+            throw new IllegalArgumentException("Ошибка");
+        }));
+
+        assertTrue(new JdbcNotificationRepository(source).findByUser(owner).isEmpty());
+    }
+
+    @Test
+    void oldNotificationFieldsAreSkipped() throws SQLException {
+        DataSource source = prepare();
+        setMarketplace(source, "{\"muted\": true, \"seen\": 3, \"messages\": [\"Старое\"]}");
+        MarketplaceRepository repository = new MarketplaceRepository(source);
+
+        repository.transact(market -> market.members.get(owner).blocked = true);
+
+        assertTrue(new JdbcNotificationRepository(source).findByUser(owner).isEmpty());
+        assertTrue(marketplace(source).contains("\"blocked\": true"));
+        assertFalse(marketplace(source).contains("muted"));
+        assertFalse(marketplace(source).contains("Старое"));
     }
 
     @Test

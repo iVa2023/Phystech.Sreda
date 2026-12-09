@@ -41,6 +41,7 @@ public final class MarketplaceRepository {
                 load(connection, state, beforeMembers, beforeItems);
                 T result = operation.apply(state);
                 save(connection, state, beforeMembers, beforeItems);
+                deliver(connection, state);
                 connection.commit();
                 return result;
             } catch (RuntimeException | SQLException | IOException e) {
@@ -85,6 +86,21 @@ public final class MarketplaceRepository {
         }
         try (var s = c.createStatement(); var r = s.executeQuery("SELECT id FROM tasks")) {
             while (r.next()) state.tasks.add(r.getObject(1, UUID.class));
+        }
+    }
+
+    private void deliver(Connection c, Marketplace state) throws SQLException {
+        String sql = "INSERT INTO notifications(user_id,text,created_at) VALUES (?,?,clock_timestamp())";
+        try (var s = c.prepareStatement(sql)) {
+            for (Member member : state.members.values()) {
+                for (String text : member.messages) {
+                    s.setObject(1, member.id);
+                    s.setString(2, text);
+                    s.addBatch();
+                }
+                member.messages.clear();
+            }
+            s.executeBatch();
         }
     }
 

@@ -311,6 +311,16 @@ public class DefaultAccountService implements AccountService {
         }
     }
 
+    @Override
+    public List<Review> findReviewsAbout(UUID userId) {
+        return reviewRepository.findByTargetUserId(userId);
+    }
+
+    @Override
+    public List<Review> findReviewsByAuthor(UUID authorId) {
+        return reviewRepository.findByAuthorId(authorId);
+    }
+
     private AccountProfile getOrCreateProfile(UUID userId) {
         return accountRepository
                 .findByUserId(userId)

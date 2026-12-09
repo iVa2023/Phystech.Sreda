@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import phystechsreda.model.goods.Marketplace.*;
 import phystechsreda.support.TestDatabase;
 import phystechsreda.repository.goods.MarketplaceRepository;
+import phystechsreda.repository.notifications.JdbcNotificationRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.UUID;
@@ -59,7 +60,8 @@ class GoodsPostgresTest {
             var requests = state.items.get(item).requests.values();
             assertEquals(1,requests.stream().filter(r -> r.stage == Stage.APPROVED).count());
             assertEquals(1,requests.stream().filter(r -> r.stage == Stage.DECLINED).count());
-            assertFalse(state.members.get(seller).messages.isEmpty());
+            assertTrue(state.members.get(seller).messages.isEmpty());
+            assertEquals(4,new JdbcNotificationRepository(source).findByUser(seller).size());
             repo.transact(m -> {
                 new GoodsService(m,first,true,true,true,Clock.systemUTC()).moderate(item,true,"Исправьте фото");
                 return null;

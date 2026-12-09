@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,11 +17,15 @@ import phystechsreda.model.events.EventListing;
 import phystechsreda.model.moderation.Complaint;
 import phystechsreda.model.moderation.ListingKind;
 import phystechsreda.model.moderation.ModeratedListing;
+import phystechsreda.model.notifications.Notification;
 import phystechsreda.model.tasks.TaskListing;
 import phystechsreda.repository.auth.InMemoryUserRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
 import phystechsreda.repository.moderation.InMemoryComplaintRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
+import phystechsreda.service.notifications.DefaultNotificationService;
+import phystechsreda.service.notifications.NotificationService;
 import phystechsreda.support.TestUsers;
 
 class DefaultModerationServiceTest {
@@ -28,8 +33,10 @@ class DefaultModerationServiceTest {
     private final InMemoryTasksRepository tasks = new InMemoryTasksRepository();
     private final InMemoryEventsRepository events = new InMemoryEventsRepository();
     private final InMemoryComplaintRepository complaints = new InMemoryComplaintRepository();
+    private final NotificationService notifications =
+            new DefaultNotificationService(new InMemoryNotificationRepository());
     private final ModerationService moderation =
-            new DefaultModerationService(complaints, users, tasks, events, null);
+            new DefaultModerationService(complaints, users, tasks, events, null, notifications);
 
     private User author;
     private User reader;
@@ -218,13 +225,93 @@ class DefaultModerationServiceTest {
     @Test
     void serviceNeedsRepositories() {
         assertThrows(IllegalArgumentException.class,
-                () -> new DefaultModerationService(null, users, tasks, events, null));
+                () -> new DefaultModerationService(null, users, tasks, events, null, notifications));
         assertThrows(IllegalArgumentException.class,
-                () -> new DefaultModerationService(complaints, null, tasks, events, null));
+                () -> new DefaultModerationService(complaints, null, tasks, events, null, notifications));
         assertThrows(IllegalArgumentException.class,
-                () -> new DefaultModerationService(complaints, users, null, events, null));
+                () -> new DefaultModerationService(complaints, users, null, events, null, notifications));
         assertThrows(IllegalArgumentException.class,
-                () -> new DefaultModerationService(complaints, users, tasks, null, null));
+                () -> new DefaultModerationService(complaints, users, tasks, null, null, notifications));
+        assertThrows(IllegalArgumentException.class,
+                () -> new DefaultModerationService(complaints, users, tasks, events, null, null));
+    }
+
+    @Test
+    void authorLearnsWhyListingIsHidden() {
+        moderation.hide(moderator.id(), ListingKind.TASK, task, "Реклама");
+
+        assertEquals(List.of("Задание «Помочь с матаном»: модератор скрыл объявление. Причина: Реклама"),
+                texts(author));
+    }
+
+    @Test
+    void authorLearnsListingIsBack() {
+        UUID event = createEvent(author.id());
+        moderation.hide(moderator.id(), ListingKind.EVENT, event, "Опасно");
+
+        moderation.restore(moderator.id(), ListingKind.EVENT, event);
+
+        assertEquals("Событие «Квиз»: модератор вернул объявление в каталог", texts(author).getFirst());
+    }
+
+    @Test
+    void complainantLearnsListingIsHidden() {
+        moderation.complain(reader.id(), ListingKind.TASK, task, "Спам");
+
+        moderation.hide(moderator.id(), ListingKind.TASK, task, "Реклама");
+
+        assertEquals(List.of("Задание «Помочь с матаном»: ваша жалоба рассмотрена. Объявление скрыто: Реклама"),
+                texts(reader));
+    }
+
+    @Test
+    void complainantLearnsComplaintIsRejected() {
+        moderation.complain(reader.id(), ListingKind.TASK, task, "Спам");
+
+        moderation.closeComplaints(moderator.id(), task, "Жалоба отклонена");
+
+        assertEquals(List.of("Задание «Помочь с матаном»: ваша жалоба рассмотрена. Жалоба отклонена"), texts(reader));
+        assertTrue(texts(author).isEmpty());
+    }
+
+    @Test
+    void everyComplainantLearnsAuthorIsBlocked() {
+        User third = TestUsers.user(4);
+        users.insert(TestUsers.stored(third));
+        moderation.complain(reader.id(), ListingKind.TASK, task, "Спам");
+        moderation.complain(third.id(), ListingKind.TASK, task, "Обман");
+
+        moderation.block(moderator.id(), author.id(), "Обман");
+        moderation.closeComplaints(moderator.id(), task, "Автор заблокирован: Обман");
+
+        String text = "Задание «Помочь с матаном»: ваша жалоба рассмотрена. Автор заблокирован: Обман";
+        assertEquals(List.of(text), texts(reader));
+        assertEquals(List.of(text), texts(third));
+    }
+
+    @Test
+    void closingWithoutComplaintsSendsNothing() {
+        moderation.closeComplaints(moderator.id(), task, "Жалоба отклонена");
+
+        assertTrue(texts(reader).isEmpty());
+        assertTrue(texts(author).isEmpty());
+    }
+
+    @Test
+    void unblockedUserIsNotified() {
+        moderation.block(moderator.id(), author.id(), "Обман");
+
+        moderation.unblock(moderator.id(), author.id());
+
+        assertEquals(List.of("Модератор разблокировал ваш аккаунт"), texts(author));
+    }
+
+    private List<String> texts(User user) {
+        List<String> texts = new ArrayList<>();
+        for (Notification notification : notifications.findAll(user.id())) {
+            texts.add(notification.text());
+        }
+        return texts;
     }
 
     private UUID createTask(UUID customerId) {

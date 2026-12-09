@@ -16,9 +16,11 @@ import phystechsreda.model.tasks.TaskListing;
 import phystechsreda.repository.auth.InMemoryUserRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
 import phystechsreda.repository.moderation.InMemoryComplaintRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
 import phystechsreda.service.moderation.DefaultModerationService;
 import phystechsreda.service.moderation.ModerationService;
+import phystechsreda.service.notifications.DefaultNotificationService;
 import phystechsreda.support.ConsoleTest;
 import phystechsreda.support.TestUsers;
 
@@ -27,7 +29,8 @@ class ModerationActionsTest extends ConsoleTest {
     private final InMemoryTasksRepository tasks = new InMemoryTasksRepository();
     private final InMemoryComplaintRepository complaints = new InMemoryComplaintRepository();
     private final ModerationService moderation = new DefaultModerationService(
-            complaints, users, tasks, new InMemoryEventsRepository(), null);
+            complaints, users, tasks, new InMemoryEventsRepository(), null,
+            new DefaultNotificationService(new InMemoryNotificationRepository()));
 
     private User author;
     private User reader;

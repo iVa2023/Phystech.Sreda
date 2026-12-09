@@ -20,7 +20,7 @@ public final class TestDatabase {
         DataSource source = Database.dataSource(url, "sreda", "sreda");
         try (Connection connection = source.getConnection()) {
             connection.createStatement().execute(
-                    "TRUNCATE complaints, tasks, events, goods, users CASCADE");
+                    "TRUNCATE notifications, event_registrations, complaints, reviews, tasks, events, goods, users CASCADE");
         } catch (SQLException e) {
             Assumptions.assumeTrue(false, "Тестовая база не запущена: docker compose --profile test up -d");
         }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -177,5 +178,24 @@ class JdbcUserRepositoryTest {
     @Test
     void nullSourceIsRejected() {
         assertThrows(NullPointerException.class, () -> new JdbcUserRepository(null));
+    }
+
+    @Test
+    void findAllReturnsUsersSortedByEmail() {
+        repository.insert(TestUsers.stored(TestUsers.user(2)));
+        repository.insert(TestUsers.stored(TestUsers.user(1)));
+
+        List<User> all = repository.findAll();
+
+        assertEquals(2, all.size());
+        assertEquals("user01@phystech.edu", all.get(0).email());
+        assertEquals("Пользователь Номер2", all.get(1).name());
+    }
+
+    @Test
+    void findAllFailsWhenDatabaseIsDown() {
+        JdbcUserRepository closed = new JdbcUserRepository(CLOSED_DATABASE, "sreda", "sreda");
+
+        assertThrows(IllegalStateException.class, closed::findAll);
     }
 }

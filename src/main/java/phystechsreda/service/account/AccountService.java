@@ -1,5 +1,6 @@
 package phystechsreda.service.account;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import phystechsreda.model.account.AccountProfile;
@@ -53,4 +54,8 @@ public interface AccountService {
             UUID authorId, UUID reviewId, int newRating, String newComment);
 
     boolean requestMutualReviewDeletion(UUID requesterId, UUID reviewId);
+
+    List<Review> findReviewsAbout(UUID userId);
+
+    List<Review> findReviewsByAuthor(UUID authorId);
 }

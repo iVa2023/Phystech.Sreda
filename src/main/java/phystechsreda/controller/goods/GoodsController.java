@@ -2,9 +2,12 @@ package phystechsreda.controller.goods;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -14,34 +17,40 @@ import phystechsreda.controller.common.Screen;
 import phystechsreda.controller.common.Section;
 import phystechsreda.controller.moderation.ModerationActions;
 import phystechsreda.model.account.AccountProfile;
-import phystechsreda.model.account.AccountStatus;
 import phystechsreda.model.account.UserRole;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.goods.Marketplace.Action;
 import phystechsreda.model.goods.Marketplace.Card;
+import phystechsreda.model.goods.Marketplace.Complaint;
 import phystechsreda.model.goods.Marketplace.Item;
-import phystechsreda.model.goods.Marketplace.Member;
 import phystechsreda.model.goods.Marketplace.Offer;
 import phystechsreda.model.goods.Marketplace.Period;
+import phystechsreda.model.goods.Marketplace.Rating;
 import phystechsreda.model.goods.Marketplace.Request;
 import phystechsreda.model.goods.Marketplace.Stage;
 import phystechsreda.model.goods.Marketplace.Terms;
+import phystechsreda.model.goods.Marketplace.Wanted;
 import phystechsreda.model.moderation.ListingKind;
 import phystechsreda.repository.account.AccountRepository;
 import phystechsreda.repository.goods.MarketplaceRepository;
 import phystechsreda.service.goods.GoodsCatalog;
 import phystechsreda.service.goods.GoodsCatalog.Deal;
+import phystechsreda.service.goods.GoodsCatalog.Dispute;
+import phystechsreda.service.goods.GoodsCatalog.WantedRow;
 import phystechsreda.service.moderation.ModerationService;
 
 public final class GoodsController implements Section {
     private static final String TITLE = "Барахолка";
     private static final String FORM = "Барахолка / Вещь — ";
     private static final String SEARCH = "Барахолка / Поиск — ";
+    private static final String WANTED = "Барахолка / Ищу вещь — ";
+    private static final String DISPUTES = "Модерация / Споры в барахолке";
     private static final String NONE = "—";
     private static final String[] CATEGORIES = {
             "Техника", "Мебель", "Книги и учёба", "Одежда", "Спорт", "Посуда и быт", "Другое"};
     private static final String[] CONDITIONS = {"Новая", "Хорошее состояние", "Есть следы использования"};
+    private static final String[] STARS = {"Очень плохо", "Плохо", "Нормально", "Хорошо", "Отлично"};
 
     private static final String RENT = "Взять в аренду";
     private static final String BUY = "Купить";
@@ -60,6 +69,19 @@ public final class GoodsController implements Section {
     private static final String TAKEN_BACK = "Отметить: вещь принял обратно";
     private static final String RETURNED = "Отметить: вещь вернул";
     private static final String REVIEW = "Оставить отзыв";
+    private static final String SWAP = "Предложить обмен";
+    private static final String CLOSE_DATES = "Закрыть даты";
+    private static final String OPEN_DATES = "Открыть закрытые даты";
+    private static final String BROKEN = "Отметить: вещь сломана";
+    private static final String REPAIRED = "Отметить: вещь починена";
+    private static final String EXTEND = "Попросить продлить аренду";
+    private static final String EXTEND_YES = "Согласиться на продление";
+    private static final String EXTEND_NO = "Отказать в продлении";
+    private static final String DISPUTE = "Открыть спор";
+    private static final String RETURN_DEPOSIT = "Вернуть залог получателю и закрыть сделку";
+    private static final String KEEP_DEPOSIT = "Оставить залог владельцу и закрыть сделку";
+    private static final String CLOSE_DEAL = "Закрыть сделку";
+    private static final String CLOSE_DISPUTE = "Закрыть спор, сделка продолжается";
 
     private final Screen screen;
     private final MarketplaceRepository repository;
@@ -82,14 +104,16 @@ public final class GoodsController implements Section {
     public void open(User user) {
         while (true) {
             screen.open(TITLE);
-            int choice = screen.menu("Назад", "Все вещи", "Найти вещь", "Добавить вещь", "Мои вещи", "Заявки и сделки");
+            int choice = screen.menu("Назад", "Все вещи", "Найти вещь", "Добавить вещь", "Мои вещи",
+                    "Заявки и сделки", "Ищу вещь");
             if (choice == 0) return;
             try {
-                if (choice == 1) showCatalog(user, new Search(), "Все вещи");
+                if (choice == 1) showItems(user, "Все вещи", GoodsCatalog::catalog, "Ничего не найдено.");
                 if (choice == 2) search(user);
                 if (choice == 3) addItem(user);
                 if (choice == 4) showMyItems(user);
                 if (choice == 5) showDeals(user);
+                if (choice == 6) showWanted(user);
             } catch (IllegalArgumentException | IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
@@ -107,7 +131,7 @@ public final class GoodsController implements Section {
             for (Item item : catalog.catalog()) {
                 if (item.card.offer() == Offer.SALE) continue;
                 items.add(item);
-                titles.add(item.card.title() + " — " + offerTitle(item.card) + " — " + catalog.state(item));
+                titles.add(itemRow(catalog, item));
             }
         });
         screen.open(TITLE + " / Вещи для события");
@@ -123,19 +147,19 @@ public final class GoodsController implements Section {
         rent(user, items.get(choice - 1).id, eventId);
     }
 
-    private void showCatalog(User user, Search search, String title) {
+    private void showItems(User user, String title, Function<GoodsCatalog, List<Item>> source, String empty) {
         while (true) {
             List<Item> items = new ArrayList<>();
             List<String> titles = new ArrayList<>();
             change(user.id(), catalog -> {
-                for (Item item : catalog.search(search.word, search.category, search.need)) {
+                for (Item item : source.apply(catalog)) {
                     items.add(item);
-                    titles.add(item.card.title() + " — " + offerTitle(item.card) + " — " + catalog.state(item));
+                    titles.add(itemRow(catalog, item));
                 }
             });
             screen.open(TITLE + " / " + title);
             if (items.isEmpty()) {
-                screen.line("Ничего не найдено.");
+                screen.line(empty);
                 screen.pause();
                 return;
             }
@@ -152,18 +176,47 @@ public final class GoodsController implements Section {
         printCard(view);
         List<String> actions = new ArrayList<>();
         if (card.offer() != Offer.SALE) actions.add(RENT);
-        if (card.offer() != Offer.RENT) actions.add(BUY);
+        if (card.offer() != Offer.RENT) {
+            actions.add(BUY);
+            actions.add(SWAP);
+        }
         actions.add(moderation.title(user));
         int choice = screen.menu("Назад", actions.toArray(new String[0]));
         if (choice == 0) return;
-        if (actions.get(choice - 1).equals(RENT)) {
-            rent(user, itemId, null);
-        } else if (choice == actions.size()) {
-            moderation.perform(user, ListingKind.GOOD, itemId, TITLE + " / " + card.title());
-        } else {
+        String action = actions.get(choice - 1);
+        if (action.equals(RENT)) rent(user, itemId, null);
+        if (action.equals(BUY)) {
             change(user.id(), catalog -> catalog.request(itemId, Action.BUY, null, null, null));
             screen.notice("Заявка на покупку отправлена владельцу. Следите за ней в пункте «Заявки и сделки».");
         }
+        if (action.equals(SWAP)) offerSwap(user, itemId);
+        if (choice == actions.size()) moderation.perform(user, ListingKind.GOOD, itemId, TITLE + " / " + card.title());
+    }
+
+    private void offerSwap(User user, UUID itemId) {
+        Item mine = chooseOwnItem(user, "Какую свою вещь предлагаете взамен?");
+        if (mine == null) return;
+        change(user.id(), catalog -> catalog.request(itemId, Action.SWAP, null, mine.id, null));
+        screen.notice("Предложение обмена отправлено владельцу. Следите за ним в пункте «Заявки и сделки».");
+    }
+
+    private Item chooseOwnItem(User user, String question) {
+        List<Item> items = run(user.id(), GoodsCatalog::ownVisible);
+        screen.open(TITLE + " / Выбор своей вещи");
+        if (items.isEmpty()) {
+            screen.line("У вас нет вещей в каталоге. Сначала добавьте вещь.");
+            screen.pause();
+            return null;
+        }
+        screen.line(question);
+        screen.line("");
+        String[] titles = new String[items.size()];
+        for (int i = 0; i < titles.length; i++) {
+            titles[i] = items.get(i).card.title() + " — " + offerTitle(items.get(i).card);
+        }
+        int choice = screen.menu("Назад", titles);
+        if (choice == 0) return null;
+        return items.get(choice - 1);
     }
 
     private void search(User user) {
@@ -177,7 +230,8 @@ public final class GoodsController implements Section {
             };
             step = answered ? step + 1 : step - 1;
         }
-        if (step > 3) showCatalog(user, search, "Поиск");
+        if (step > 3) showItems(user, "Поиск", catalog -> catalog.search(search.word, search.category, search.need),
+                "Ничего не найдено. Можно оставить запрос в пункте «Ищу вещь».");
     }
 
     private boolean askWord(Search search) {
@@ -218,28 +272,28 @@ public final class GoodsController implements Section {
     }
 
     private void rent(User user, UUID itemId, UUID eventId) {
-        Period period = askPeriod();
+        Period period = askPeriod(TITLE + " / Аренда", "С какого дня нужна вещь?", "На сколько дней берёте вещь?");
         if (period == null) return;
         change(user.id(), catalog -> catalog.request(itemId, Action.RENT, period, null, eventId));
         screen.notice("Заявка на аренду отправлена владельцу. Следите за ней в барахолке, пункт «Заявки и сделки».");
     }
 
-    private Period askPeriod() {
-        screen.open(TITLE + " / Аренда");
-        screen.line("С какого дня нужна вещь?");
+    private Period askPeriod(String title, String fromQuestion, String daysQuestion) {
+        screen.open(title);
+        screen.line(fromQuestion);
         screen.line("");
         int choice = screen.menu("Назад", "С сегодняшнего дня", "С завтрашнего дня", "Указать дату");
         if (choice == 0) return null;
         LocalDate from = LocalDate.now().plusDays(choice - 1);
         if (choice == 3) {
-            screen.open(TITLE + " / Аренда");
-            screen.line("С какого дня нужна вещь?");
+            screen.open(title);
+            screen.line(fromQuestion);
             screen.line("Например: 25.11");
             from = screen.ask(null, this::toStartDate);
             if (from == null) return null;
         }
-        screen.open(TITLE + " / Аренда");
-        screen.line("На сколько дней берёте вещь?");
+        screen.open(title);
+        screen.line(daysQuestion);
         screen.line("Например: 3");
         Integer days = screen.ask(null, this::toDays);
         if (days == null) return null;
@@ -428,7 +482,7 @@ public final class GoodsController implements Section {
             change(user.id(), catalog -> {
                 for (Item item : catalog.ownItems()) {
                     items.add(item);
-                    titles.add(item.card.title() + " — " + offerTitle(item.card) + " — " + catalog.state(item));
+                    titles.add(itemRow(catalog, item));
                 }
             });
             screen.open(TITLE + " / Мои вещи");
@@ -452,6 +506,11 @@ public final class GoodsController implements Section {
         if (!item.sold) {
             actions.add(EDIT);
             actions.add(item.status == ListingStatus.PUBLISHED ? HIDE : PUBLISH);
+            if (item.card.offer() != Offer.SALE) {
+                actions.add(CLOSE_DATES);
+                if (!item.closed.isEmpty()) actions.add(OPEN_DATES);
+                actions.add(item.broken ? REPAIRED : BROKEN);
+            }
             actions.add(DELETE);
         }
         int choice = screen.menu("Назад", actions.toArray(new String[0]));
@@ -476,6 +535,46 @@ public final class GoodsController implements Section {
             change(user.id(), catalog -> catalog.hide(itemId, true));
             screen.notice("Вещь удалена.");
         }
+        if (action.equals(CLOSE_DATES)) closeDates(user, item);
+        if (action.equals(OPEN_DATES)) openDates(user, item);
+        if (action.equals(BROKEN)) markBroken(user, item);
+        if (action.equals(REPAIRED)) {
+            change(user.id(), catalog -> catalog.repair(itemId, false));
+            screen.notice("Вещь снова исправна.");
+        }
+    }
+
+    private void closeDates(User user, Item item) {
+        Period period = askPeriod(TITLE + " / " + item.card.title(),
+                "С какого дня вещь нельзя будет взять?", "На сколько дней закрыть вещь?");
+        if (period == null) return;
+        change(user.id(), catalog -> catalog.calendar(item.id, period, true));
+        screen.notice("Вещь закрыта для аренды " + periodTitle(period) + ".");
+    }
+
+    private void openDates(User user, Item item) {
+        screen.open(TITLE + " / " + item.card.title());
+        screen.line("Какие даты открыть для аренды?");
+        screen.line("");
+        String[] titles = new String[item.closed.size()];
+        for (int i = 0; i < titles.length; i++) {
+            titles[i] = periodTitle(item.closed.get(i));
+        }
+        int choice = screen.menu("Назад", titles);
+        if (choice == 0) return;
+        Period period = item.closed.get(choice - 1);
+        change(user.id(), catalog -> catalog.calendar(item.id, period, false));
+        screen.notice("Вещь снова можно взять " + periodTitle(period) + ".");
+    }
+
+    private void markBroken(User user, Item item) {
+        screen.open(TITLE + " / " + item.card.title());
+        screen.line("Вещь пропадёт из каталога, подтверждённые брони отменятся.");
+        screen.line("Если вещь сейчас на руках, откроется спор, его рассмотрит модератор.");
+        screen.line("");
+        if (screen.menu("Не отмечать", "Вещь сломана") == 0) return;
+        change(user.id(), catalog -> catalog.repair(item.id, true));
+        screen.notice("Вещь отмечена сломанной и убрана из каталога.");
     }
 
     private void showDeals(User user) {
@@ -502,38 +601,61 @@ public final class GoodsController implements Section {
 
     private void showDeal(User user, UUID requestId) {
         while (true) {
-            DealView view = run(user.id(), catalog -> {
-                Deal deal = catalog.deal(requestId);
-                return new DealView(deal.item(), deal.request(),
-                        catalog.person(deal.item().owner), catalog.person(deal.request().applicant));
-            });
+            DealView view = run(user.id(), catalog -> dealView(catalog, requestId));
             Request request = view.request();
             boolean owner = view.item().owner.equals(user.id());
             screen.open(TITLE + " / Сделка: " + view.item().card.title());
-            screen.row("Что", actionTitle(request));
-            screen.row("Статус", stageTitle(request.stage));
-            screen.row("Владелец", view.owner());
-            screen.row("Получатель", view.applicant());
-            if (request.deposit != null) {
-                screen.row("Залог", money(request.deposit) + ", " + depositTitle(request));
-            }
-            if (request.stage == Stage.APPROVED) {
-                screen.row("Передача", marks(request.ownerHanded, request.partnerReceived));
-            }
-            if (request.held()) {
-                screen.row("Возврат", marks(request.ownerAccepted, request.partnerReturned));
+            printDeal(view);
+            screen.line("");
+            List<String> actions = new ArrayList<>();
+            if (view.dispute() == null) {
+                screen.line(hint(request, owner));
+                actions = dealActions(request, owner, user.id());
+            } else {
+                screen.line("Открыт спор. Пока модератор его не решит, действия по сделке недоступны.");
             }
             screen.line("");
-            screen.line(hint(request, owner));
-            screen.line("");
-            List<String> actions = dealActions(request, owner, user.id());
             int choice = screen.menu("Назад", actions.toArray(new String[0]));
             if (choice == 0) return;
             try {
-                perform(user, requestId, actions.get(choice - 1));
+                perform(user, view, actions.get(choice - 1));
             } catch (IllegalArgumentException | IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
+        }
+    }
+
+    private DealView dealView(GoodsCatalog catalog, UUID requestId) {
+        Deal deal = catalog.deal(requestId);
+        Request request = deal.request();
+        String offered = request.offeredItem == null ? null : catalog.find(request.offeredItem).card.title();
+        return new DealView(deal.item(), request, catalog.person(deal.item().owner),
+                catalog.person(request.applicant), offered, catalog.dispute(deal.item(), request));
+    }
+
+    private void printDeal(DealView view) {
+        Request request = view.request();
+        screen.row("Что", actionTitle(request));
+        if (view.offered() != null) {
+            screen.row("Взамен", "«" + view.offered() + "»");
+        }
+        screen.row("Статус", stageTitle(request.stage));
+        screen.row("Владелец", view.owner());
+        screen.row("Получатель", view.applicant());
+        if (request.deposit != null) {
+            screen.row("Залог", money(request.deposit) + ", " + depositTitle(request));
+        }
+        if (request.stage == Stage.APPROVED) {
+            screen.row("Передача", marks(request.ownerHanded, request.partnerReceived));
+        }
+        if (request.held()) {
+            screen.row("Возврат", marks(request.ownerAccepted, request.partnerReturned));
+        }
+        if (request.extension != null && request.reserved()) {
+            screen.row("Продление", "запрошено до " + Dates.show(request.extension) + ", владелец ещё не ответил");
+        }
+        if (view.dispute() != null) {
+            screen.row("Спор", view.dispute().reason);
         }
     }
 
@@ -559,6 +681,14 @@ public final class GoodsController implements Section {
             if (request.reserved() && depositAtOwner) actions.add(DEPOSIT_BACK);
             if (request.stage == Stage.APPROVED) actions.add(CANCEL);
         }
+        boolean rentGoesOn = request.action == Action.RENT
+                && (request.stage == Stage.APPROVED || request.stage == Stage.ISSUED);
+        if (owner && rentGoesOn && request.extension != null) {
+            actions.add(EXTEND_YES);
+            actions.add(EXTEND_NO);
+        }
+        if (!owner && rentGoesOn && request.extension == null) actions.add(EXTEND);
+        if (request.reserved()) actions.add(DISPUTE);
         if (request.finished() && !request.reviews.containsKey(userId)) actions.add(REVIEW);
         return actions;
     }
@@ -584,8 +714,9 @@ public final class GoodsController implements Section {
         return "Сделка закрыта.";
     }
 
-    private void perform(User user, UUID requestId, String action) {
+    private void perform(User user, DealView view, String action) {
         UUID id = user.id();
+        UUID requestId = view.request().id;
         if (action.equals(ACCEPT)) change(id, catalog -> catalog.decide(requestId, true));
         if (action.equals(DECLINE)) change(id, catalog -> catalog.decide(requestId, false));
         if (action.equals(WITHDRAW) || action.equals(CANCEL)) change(id, catalog -> catalog.cancel(requestId));
@@ -593,21 +724,326 @@ public final class GoodsController implements Section {
         if (action.equals(DEPOSIT_TAKEN)) change(id, catalog -> catalog.deposit(requestId, false));
         if (action.equals(DEPOSIT_BACK)) change(id, catalog -> catalog.deposit(requestId, true));
         if (action.equals(TAKEN_BACK) || action.equals(RETURNED)) change(id, catalog -> catalog.giveBack(requestId));
-        if (action.equals(REVIEW)) leaveReview(user, requestId);
+        if (action.equals(REVIEW)) leaveReview(user, view.request());
+        if (action.equals(EXTEND)) askExtension(user, view.request());
+        if (action.equals(EXTEND_YES)) {
+            change(id, catalog -> catalog.extension(requestId, null, true));
+            screen.notice("Аренда продлена до " + Dates.show(view.request().extension) + ".");
+        }
+        if (action.equals(EXTEND_NO)) {
+            change(id, catalog -> catalog.extension(requestId, null, false));
+            screen.notice("Продление отклонено.");
+        }
+        if (action.equals(DISPUTE)) openDispute(user, view);
     }
 
-    private void leaveReview(User user, UUID requestId) {
+    private void askExtension(User user, Request request) {
+        LocalDate until = request.dates.until();
+        screen.open(TITLE + " / Продление аренды");
+        screen.line("Сейчас аренда до " + Dates.show(until) + ". До какого дня продлить?");
+        screen.line("Например: 25.11");
+        LocalDate end = screen.ask(null, line -> toLaterDate(line, until));
+        if (end == null) return;
+        change(user.id(), catalog -> catalog.extension(request.id, end, false));
+        screen.notice("Запрос на продление до " + Dates.show(end) + " отправлен владельцу.");
+    }
+
+    private void openDispute(User user, DealView view) {
+        screen.open(TITLE + " / Спор");
+        screen.line("Что случилось? Спор рассмотрит модератор. До его решения сделка стоит на паузе.");
+        screen.line("Например: вещь вернули сломанной");
+        String reason = screen.ask(null, line -> text(line, 500, "Опишите, что случилось."));
+        if (reason == null) return;
+        change(user.id(), catalog -> catalog.complaint(view.item().id, view.request().id, reason));
+        screen.notice("Спор открыт. Решение модератора придёт в уведомления.");
+    }
+
+    private void leaveReview(User user, Request request) {
         screen.open(TITLE + " / Отзыв");
         screen.line("Как прошла сделка? Поставьте оценку от 1 до 5.");
         screen.line("");
-        int stars = screen.menu("Назад", "Очень плохо", "Плохо", "Нормально", "Хорошо", "Отлично");
+        int stars = screen.menu("Назад", STARS);
         if (stars == 0) return;
         screen.open(TITLE + " / Отзыв");
         screen.line("Напишите пару слов о сделке.");
         String comment = screen.ask("без комментария", line -> line);
         if (comment == null) return;
-        change(user.id(), catalog -> catalog.review(requestId, stars, comment, null, ""));
+        boolean aboutItem = request.action == Action.RENT && request.applicant.equals(user.id());
+        Rating itemReview = aboutItem ? askItemReview() : null;
+        if (aboutItem && itemReview == null) return;
+        change(user.id(), catalog -> catalog.review(request.id, stars, comment,
+                itemReview == null ? null : itemReview.stars(), itemReview == null ? "" : itemReview.comment()));
         screen.notice("Спасибо, отзыв сохранён.");
+    }
+
+    private Rating askItemReview() {
+        screen.open(TITLE + " / Отзыв о вещи");
+        screen.line("Оцените саму вещь от 1 до 5. Оценку увидят другие в карточке вещи.");
+        screen.line("");
+        int stars = screen.menu("Назад", STARS);
+        if (stars == 0) return null;
+        screen.open(TITLE + " / Отзыв о вещи");
+        screen.line("Напишите пару слов о вещи.");
+        String comment = screen.ask("без комментария", line -> line);
+        if (comment == null) return null;
+        return new Rating(stars, comment);
+    }
+
+    private void showWanted(User user) {
+        while (true) {
+            screen.open(TITLE + " / Ищу вещь");
+            screen.line("Не нашли нужную вещь? Оставьте запрос, и владельцы предложат свои вещи.");
+            screen.line("");
+            int choice = screen.menu("Назад", "Что ищут другие", "Мои запросы", "Создать запрос");
+            if (choice == 0) return;
+            if (choice == 1) showOthersWanted(user);
+            if (choice == 2) showMyWanted(user);
+            if (choice == 3) createWanted(user);
+        }
+    }
+
+    private void showOthersWanted(User user) {
+        while (true) {
+            List<Wanted> wanted = new ArrayList<>();
+            List<String> authors = new ArrayList<>();
+            change(user.id(), catalog -> {
+                for (WantedRow row : catalog.wantedRows(false)) {
+                    wanted.add(row.wanted());
+                    authors.add(catalog.person(row.author()));
+                }
+            });
+            screen.open(TITLE + " / Что ищут другие");
+            if (wanted.isEmpty()) {
+                screen.line("Сейчас никто ничего не ищет.");
+                screen.pause();
+                return;
+            }
+            String[] titles = new String[wanted.size()];
+            for (int i = 0; i < titles.length; i++) {
+                titles[i] = wanted.get(i).description + " — " + wantedDates(wanted.get(i));
+            }
+            int choice = screen.menu("Назад", titles);
+            if (choice == 0) return;
+            showOtherWanted(user, wanted.get(choice - 1), authors.get(choice - 1));
+        }
+    }
+
+    private void showOtherWanted(User user, Wanted wanted, String author) {
+        screen.open(TITLE + " / Ищут: " + wanted.description);
+        printWanted(wanted);
+        screen.row("Кто ищет", author);
+        screen.line("");
+        if (screen.menu("Назад", "Предложить свою вещь") == 0) return;
+        Item mine = chooseOwnItem(user, "Какую свою вещь предлагаете?");
+        if (mine == null) return;
+        change(user.id(), catalog -> catalog.reply(wanted.id, mine.id));
+        screen.notice("Вещь «" + mine.card.title() + "» предложена. Автор запроса получит уведомление.");
+    }
+
+    private void showMyWanted(User user) {
+        while (true) {
+            List<Wanted> wanted = new ArrayList<>();
+            for (WantedRow row : run(user.id(), catalog -> catalog.wantedRows(true))) {
+                wanted.add(row.wanted());
+            }
+            screen.open(TITLE + " / Мои запросы");
+            if (wanted.isEmpty()) {
+                screen.line("Открытых запросов нет.");
+                screen.pause();
+                return;
+            }
+            String[] titles = new String[wanted.size()];
+            for (int i = 0; i < titles.length; i++) {
+                titles[i] = wanted.get(i).description + " — предложили вещей: " + wanted.get(i).replies.size();
+            }
+            int choice = screen.menu("Назад", titles);
+            if (choice == 0) return;
+            showMyWantedCard(user, wanted.get(choice - 1));
+        }
+    }
+
+    private void showMyWantedCard(User user, Wanted wanted) {
+        List<Item> items = new ArrayList<>();
+        List<String> titles = new ArrayList<>();
+        change(user.id(), catalog -> {
+            for (Item item : catalog.offers(wanted.id)) {
+                items.add(item);
+                titles.add(itemRow(catalog, item));
+            }
+        });
+        screen.open(TITLE + " / Мой запрос: " + wanted.description);
+        printWanted(wanted);
+        screen.line("");
+        screen.line(items.isEmpty() ? "Пока никто не предложил вещь." : "Вам предложили вещи. Выберите вещь, чтобы открыть карточку.");
+        screen.line("");
+        titles.add("Отметить: нашёл, закрыть запрос");
+        int choice = screen.menu("Назад", titles.toArray(new String[0]));
+        if (choice == 0) return;
+        if (choice == titles.size()) {
+            change(user.id(), catalog -> catalog.found(wanted.id));
+            screen.notice("Запрос закрыт.");
+            return;
+        }
+        showItem(user, items.get(choice - 1).id);
+    }
+
+    private void printWanted(Wanted wanted) {
+        screen.row("Что ищут", wanted.description);
+        screen.row("Когда нужна", wantedDates(wanted));
+        screen.row("Условия", wanted.conditions);
+        LocalDate expires = LocalDate.ofInstant(Instant.ofEpochMilli(wanted.expires), ZoneId.systemDefault());
+        screen.row("Запрос виден до", Dates.show(expires));
+    }
+
+    private String wantedDates(Wanted wanted) {
+        if (wanted.dates == null) return "даты не важны";
+        return periodTitle(wanted.dates);
+    }
+
+    private void createWanted(User user) {
+        WantedDraft draft = new WantedDraft();
+        int step = 1;
+        while (step >= 1 && step <= 3) {
+            boolean answered = switch (step) {
+                case 1 -> askWantedDescription(draft, "шаг 1 из 3");
+                case 2 -> askWantedDates(draft, "шаг 2 из 3");
+                default -> askWantedConditions(draft, "шаг 3 из 3");
+            };
+            step = answered ? step + 1 : step - 1;
+        }
+        if (step < 1) {
+            screen.notice("Запрос не создан.");
+            return;
+        }
+        reviewWanted(user, draft);
+    }
+
+    private void reviewWanted(User user, WantedDraft draft) {
+        while (true) {
+            screen.open(WANTED + "проверка");
+            screen.line("Проверьте запрос. Чтобы изменить строку, введите её номер.");
+            screen.line("");
+            screen.row("1  Что ищете", draft.description);
+            screen.row("2  Когда нужна", draft.dates == null ? "даты не важны" : periodTitle(draft.dates));
+            screen.row("3  Условия", draft.conditions);
+            screen.line("");
+            screen.line("  4  Опубликовать запрос");
+            screen.line("  0  Выйти без сохранения");
+            switch (screen.choose(4)) {
+                case 1 -> askWantedDescription(draft, "изменение");
+                case 2 -> askWantedDates(draft, "изменение");
+                case 3 -> askWantedConditions(draft, "изменение");
+                case 4 -> {
+                    try {
+                        change(user.id(), catalog -> catalog.wanted(draft.description, draft.dates, draft.conditions));
+                        screen.notice("Готово: запрос опубликован. Его увидят 14 дней или пока вы не отметите «нашёл».");
+                        return;
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        screen.notice(e.getMessage());
+                    }
+                }
+                default -> {
+                    screen.notice("Запрос не создан.");
+                    return;
+                }
+            }
+        }
+    }
+
+    private boolean askWantedDescription(WantedDraft draft, String step) {
+        screen.open(WANTED + step);
+        screen.line("Какую вещь ищете?");
+        screen.line("Например: палатка на четверых");
+        String description = screen.ask(null, line -> text(line, 200, "Напишите, что ищете."));
+        if (description == null) return false;
+        draft.description = description;
+        return true;
+    }
+
+    private boolean askWantedDates(WantedDraft draft, String step) {
+        while (true) {
+            screen.open(WANTED + step);
+            screen.line("Когда нужна вещь?");
+            screen.line("");
+            int choice = screen.menu("Назад", "Даты не важны", "Указать даты");
+            if (choice == 0) return false;
+            if (choice == 1) {
+                draft.dates = null;
+                return true;
+            }
+            Period period = askPeriod(WANTED + step, "С какого дня нужна вещь?", "На сколько дней нужна вещь?");
+            if (period != null) {
+                draft.dates = period;
+                return true;
+            }
+        }
+    }
+
+    private boolean askWantedConditions(WantedDraft draft, String step) {
+        screen.open(WANTED + step);
+        screen.line("На каких условиях готовы взять вещь?");
+        screen.line("Например: аренда до 300 рублей или куплю");
+        String conditions = screen.ask(null, line -> text(line, 200, "Напишите условия."));
+        if (conditions == null) return false;
+        draft.conditions = conditions;
+        return true;
+    }
+
+    public void disputes(User moderator) {
+        while (true) {
+            List<Dispute> disputes = run(moderator.id(), GoodsCatalog::disputes);
+            screen.open(DISPUTES);
+            if (disputes.isEmpty()) {
+                screen.line("Открытых споров нет.");
+                screen.pause();
+                return;
+            }
+            String[] titles = new String[disputes.size()];
+            for (int i = 0; i < titles.length; i++) {
+                Dispute dispute = disputes.get(i);
+                titles[i] = dispute.item().card.title() + " — " + actionTitle(dispute.request())
+                        + " — " + dispute.complaint().reason;
+            }
+            int choice = screen.menu("Назад", titles);
+            if (choice == 0) return;
+            settle(moderator, disputes.get(choice - 1));
+        }
+    }
+
+    private void settle(User moderator, Dispute dispute) {
+        DealView view = run(moderator.id(), catalog -> dealView(catalog, dispute.request().id));
+        Request request = view.request();
+        Complaint complaint = dispute.complaint();
+        String title = DISPUTES + " / " + view.item().card.title();
+        screen.open(title);
+        printDeal(view);
+        screen.row("Спор открыл", complaint.reporter.equals(view.item().owner) ? "владелец" : "получатель");
+        screen.line("");
+        List<String> actions = new ArrayList<>();
+        boolean closable = request.held() || request.depositPaid;
+        boolean depositAtOwner = request.depositPaid && !request.depositReturned;
+        if (closable && depositAtOwner) {
+            actions.add(RETURN_DEPOSIT);
+            actions.add(KEEP_DEPOSIT);
+        }
+        if (closable && !depositAtOwner) actions.add(CLOSE_DEAL);
+        actions.add(CLOSE_DISPUTE);
+        int choice = screen.menu("Назад", actions.toArray(new String[0]));
+        if (choice == 0) return;
+        String action = actions.get(choice - 1);
+        screen.open(title);
+        screen.line("Опишите решение. Его увидят оба участника.");
+        screen.line("Например: вещь вернули целой, залог возвращён");
+        String decision = screen.ask(null, line -> text(line, 500, "Решение не может быть пустым."));
+        if (decision == null) return;
+        UUID itemId = view.item().id;
+        if (action.equals(CLOSE_DISPUTE)) {
+            change(moderator.id(), catalog -> catalog.resolve(itemId, complaint.id, decision));
+            screen.notice("Спор закрыт, сделка продолжается.");
+            return;
+        }
+        change(moderator.id(), catalog -> catalog.settle(itemId, complaint.id, decision, !action.equals(KEEP_DEPOSIT)));
+        screen.notice("Спор закрыт, сделка завершена.");
     }
 
     private void printCard(ItemView view) {
@@ -626,23 +1062,44 @@ public final class GoodsController implements Section {
         for (Period period : view.busy()) {
             screen.row("Занята", periodTitle(period));
         }
+        for (Period period : view.item().closed) {
+            screen.row("Закрыта владельцем", periodTitle(period));
+        }
+        if (card.offer() != Offer.SALE) {
+            screen.row("Сколько раз брали", String.valueOf(view.rented()));
+            screen.row("Оценка вещи", itemRating(view.reviews()));
+            for (Rating review : view.reviews()) {
+                String comment = review.comment().isEmpty() ? "" : " — " + review.comment();
+                screen.row("Отзыв о вещи", review.stars() + " из 5" + comment);
+            }
+        }
         screen.line("");
+    }
+
+    private String itemRating(List<Rating> reviews) {
+        if (reviews.isEmpty()) return "нет оценок";
+        int sum = 0;
+        for (Rating review : reviews) {
+            sum += review.stars();
+        }
+        return String.format(Locale.ROOT, "%.2f из 5", (double) sum / reviews.size());
     }
 
     private ItemView load(User user, UUID itemId) {
         return run(user.id(), catalog -> {
             Item item = catalog.find(itemId);
-            return new ItemView(item, catalog.state(item), catalog.person(item.owner), catalog.busyDates(item));
+            return new ItemView(item, catalog.state(item), catalog.person(item.owner), catalog.busyDates(item),
+                    catalog.timesRented(item), catalog.itemReviews(item));
         });
+    }
+
+    private String itemRow(GoodsCatalog catalog, Item item) {
+        return item.card.title() + " — " + offerTitle(item.card) + " — " + catalog.state(item);
     }
 
     private <T> T run(UUID user, Function<GoodsCatalog, T> action) {
         return repository.transact(market -> {
             AccountProfile profile = profiles.findByUserId(user).orElseThrow();
-            for (Member member : market.members.values()) {
-                profiles.findByUserId(member.id).ifPresent(other ->
-                        member.accountBlocked |= other.standing().status() == AccountStatus.BLOCKED);
-            }
             GoodsCatalog catalog = new GoodsCatalog(market, user,
                     profile.roles().contains(UserRole.MODERATOR),
                     profile.emailVerified() && profile.standing().canPublish(),
@@ -724,6 +1181,12 @@ public final class GoodsController implements Section {
         return BigDecimal.valueOf(rubles);
     }
 
+    private LocalDate toLaterDate(String line, LocalDate after) {
+        LocalDate date = Dates.toDate(line);
+        if (!date.isAfter(after)) throw new IllegalArgumentException("Нужна дата позже " + Dates.show(after) + ".");
+        return date;
+    }
+
     private LocalDate toStartDate(String line) {
         LocalDate date = Dates.toDate(line);
         if (date.isBefore(LocalDate.now())) {
@@ -746,16 +1209,24 @@ public final class GoodsController implements Section {
         }
     }
 
-    private record ItemView(Item item, String state, String owner, List<Period> busy) {
+    private record ItemView(Item item, String state, String owner, List<Period> busy,
+                            int rented, List<Rating> reviews) {
     }
 
-    private record DealView(Item item, Request request, String owner, String applicant) {
+    private record DealView(Item item, Request request, String owner, String applicant,
+                            String offered, Complaint dispute) {
     }
 
     private static class Search {
         String word;
         String category;
         Offer need;
+    }
+
+    private static class WantedDraft {
+        String description;
+        Period dates;
+        String conditions;
     }
 
     private static class ItemDraft {

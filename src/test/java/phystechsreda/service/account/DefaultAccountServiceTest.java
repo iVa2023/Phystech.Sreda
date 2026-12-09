@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -102,8 +103,8 @@ class DefaultAccountServiceTest {
 
         PublicAccountView view = service.getAccountView(ivan, anna);
 
-        assertEquals("4.50 / 5.00 (2)", view.compositeRatingDisplay());
-        assertEquals("4.00 / 5.00 (1)", view.roleRatingsDisplay().get(ReviewRole.CUSTOMER));
+        assertEquals("4.50 из 5, оценок: 2", view.compositeRatingDisplay());
+        assertEquals("4.00 из 5, оценок: 1", view.roleRatingsDisplay().get(ReviewRole.CUSTOMER));
         assertEquals("Нет оценок", view.roleRatingsDisplay().get(ReviewRole.EVENT_ORGANIZER));
         assertEquals(1, view.reviewsByRole().get(ReviewRole.PERFORMER).size());
     }
@@ -422,6 +423,22 @@ class DefaultAccountServiceTest {
     void deletionOfUnknownReviewFails() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.requestMutualReviewDeletion(ivan, UUID.randomUUID()));
+    }
+
+    @Test
+    void reviewsAboutUserAreFound() {
+        Review about = reviews.save(review(ivan, anna, ReviewRole.CUSTOMER, 3));
+        reviews.save(review(anna, ivan, ReviewRole.PERFORMER, 5));
+
+        assertEquals(List.of(about), service.findReviewsAbout(anna));
+    }
+
+    @Test
+    void reviewsByAuthorAreFound() {
+        Review written = reviews.save(review(ivan, anna, ReviewRole.CUSTOMER, 3));
+        reviews.save(review(anna, ivan, ReviewRole.PERFORMER, 5));
+
+        assertEquals(List.of(written), service.findReviewsByAuthor(ivan));
     }
 
     private AccountProfile profile(UUID userId) {

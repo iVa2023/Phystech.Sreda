@@ -221,7 +221,7 @@ class GoodsControllerCatalogTest extends GoodsConsoleTest {
     void complaintIsSentToModerator() {
         addItem(owner, "Чайник", Offer.SALE, Terms.FREE);
 
-        controller("1", "1", "2", "Обман").open(renter);
+        controller("1", "1", "3", "Обман").open(renter);
 
         assertTrue(output().contains("Что не так с объявлением?"));
         assertTrue(output().contains("Жалоба отправлена модератору."));
@@ -231,7 +231,7 @@ class GoodsControllerCatalogTest extends GoodsConsoleTest {
     void moderatorHidesItem() {
         UUID item = addItem(owner, "Чайник", Offer.SALE, Terms.FREE);
 
-        controller("1", "1", "2", "Запрещённая вещь").open(moderator);
+        controller("1", "1", "3", "Запрещённая вещь").open(moderator);
 
         assertTrue(output().contains("Объявление скрыто из каталога."));
         assertTrue(item(item).moderatorHidden);

@@ -17,6 +17,6 @@ public record PublicAccountView(
             return "Нет оценок";
         }
         double avg = reviews.stream().mapToInt(Review::rating).average().orElse(0.0);
-        return String.format(Locale.US, "%.2f / 5.00 (%d)", avg, reviews.size());
+        return String.format(Locale.US, "%.2f из 5, оценок: %d", avg, reviews.size());
     }
 }

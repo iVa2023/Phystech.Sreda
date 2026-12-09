@@ -13,6 +13,8 @@ public final class GoodsCatalog extends GoodsService {
         super(market,actor,moderator,publish,apply,clock);
     }
     public record Deal(Item item, Request request) {}
+    public record WantedRow(UUID author, Wanted wanted) {}
+    public record Dispute(Item item, Request request, Complaint complaint) {}
 
     public List<Item> catalog() {
         List<Item> rows = new ArrayList<>();
@@ -113,11 +115,9 @@ public final class GoodsCatalog extends GoodsService {
     private String amount(BigDecimal value) { return value == null ? "—" : value.toPlainString(); }
 
     public List<String> dashboard(String section) {
-        Member me = member(actor);
         List<String> rows = new ArrayList<>();
         for (Item i : market.items.values()) {
             if (section.equals("вещи") && i.owner.equals(actor) && !i.removed) rows.add(summary(i));
-            if (section.equals("избранное") && me.favorites.contains(i.id) && visible(i)) rows.add(summary(i));
             for (Request r : i.requests.values()) {
                 boolean owner = i.owner.equals(actor), applicant = r.applicant.equals(actor);
                 boolean show = switch (section) {
@@ -138,13 +138,7 @@ public final class GoodsCatalog extends GoodsService {
                         + (r.deposit == null ? "" : " | залог " + r.deposit + ": " + depositStatus(r)));
             }
         }
-        if (section.equals("уведомления")) rows.addAll(me.messages);
-        if (section.equals("подписки")) rows.addAll(me.subscriptions);
         return rows;
-    }
-    public void favorite(UUID id) {
-        Member m = member(actor);
-        if (!m.favorites.remove(id)) { require(visible(item(id)),"Вещь недоступна."); m.favorites.add(id); }
     }
     private String depositStatus(Request r) {
         if (r.depositReturned) return "возвращён";
@@ -152,13 +146,6 @@ public final class GoodsCatalog extends GoodsService {
         if (r.depositDecision == DepositDecision.RETAINED) return "удержан по решению модератора";
         return r.depositPaid ? "передан" : "ожидается передача";
     }
-    public void subscribe(String text) {
-        String q = text.strip().toLowerCase(Locale.ROOT);
-        require(!q.isEmpty(),"Введите категорию или поисковый запрос.");
-        var subs = member(actor).subscriptions;
-        if (!subs.remove(q)) subs.add(q);
-    }
-    public void mute(boolean value) { member(actor).muted = value; }
 
     public UUID wanted(String description, Period dates, String conditions) {
         eligible(false);
@@ -192,7 +179,8 @@ public final class GoodsCatalog extends GoodsService {
             if (w == null) continue;
             require(!m.id.equals(actor) && !w.found && w.expires > now.toEpochMilli() && w.replies.add(itemId),
                     "Отклик недоступен или уже отправлен.");
-            notify(m.id,"На запрос «" + w.description + "» предложена вещь " + i.id + ". Откройте карточку.",false);
+            notify(m.id,"На ваш запрос «" + w.description + "» предложили вещь «" + i.card.title()
+                    + "». Она в барахолке, пункт «Ищу вещь», «Мои запросы».");
             return;
         }
         throw new IllegalArgumentException("Запрос не найден.");
@@ -208,6 +196,60 @@ public final class GoodsCatalog extends GoodsService {
             for (Complaint c : i.complaints.values()) if (c.resolution == null)
                 rows.add("Вещь " + i.id + " | жалоба " + c.id + " | объект " + c.subject + " | " + c.reason
                         + " | автор " + c.reporter + " | владелец " + i.owner);
+        }
+        return rows;
+    }
+    public List<Item> ownVisible() {
+        List<Item> rows = new ArrayList<>();
+        for (Item i : ownItems()) {
+            if (visible(i)) rows.add(i);
+        }
+        return rows;
+    }
+    public List<WantedRow> wantedRows(boolean mine) {
+        List<WantedRow> rows = new ArrayList<>();
+        for (Member m : market.members.values()) for (Wanted w : m.wanted.values()) {
+            if (w.found || w.expires <= now.toEpochMilli() || m.id.equals(actor) != mine) continue;
+            rows.add(new WantedRow(m.id, w));
+        }
+        return rows;
+    }
+    public List<Item> offers(UUID wantedId) {
+        Wanted w = member(actor).wanted.get(wantedId);
+        require(w != null,"Запрос не найден.");
+        List<Item> rows = new ArrayList<>();
+        for (UUID itemId : w.replies) {
+            Item i = item(itemId);
+            if (visible(i)) rows.add(i);
+        }
+        return rows;
+    }
+    public int timesRented(Item i) {
+        int count = 0;
+        for (Request r : i.requests.values()) {
+            if (r.held() || r.stage == Stage.RETURNED) count++;
+        }
+        return count;
+    }
+    public List<Rating> itemReviews(Item i) {
+        List<Rating> rows = new ArrayList<>();
+        for (Request r : i.requests.values()) {
+            if (r.itemReview != null) rows.add(r.itemReview);
+        }
+        return rows;
+    }
+    public Complaint dispute(Item i, Request r) {
+        for (Complaint c : i.complaints.values()) {
+            if (r.id.equals(c.subject) && c.resolution == null) return c;
+        }
+        return null;
+    }
+    public List<Dispute> disputes() {
+        require(moderator,"Требуются права модератора.");
+        List<Dispute> rows = new ArrayList<>();
+        for (Item i : market.items.values()) for (Complaint c : i.complaints.values()) {
+            Request r = i.requests.get(c.subject);
+            if (r != null && c.resolution == null) rows.add(new Dispute(i, r, c));
         }
         return rows;
     }

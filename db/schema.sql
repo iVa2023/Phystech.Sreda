@@ -127,4 +127,48 @@ CREATE TABLE IF NOT EXISTS public.complaints (
     moderator_id UUID REFERENCES public.users(id) ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS complaints_listing_id_idx ON public.complaints(listing_id);
+
+ALTER TABLE public.events ADD COLUMN IF NOT EXISTS capacity INTEGER CHECK (capacity > 0);
+
+CREATE TABLE IF NOT EXISTS public.event_registrations (
+    event_id UUID NOT NULL REFERENCES public.events(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (event_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS event_registrations_user_id_idx ON public.event_registrations(user_id);
+
+CREATE TABLE IF NOT EXISTS public.reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    author_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    target_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    deal_id UUID NOT NULL,
+    target_role VARCHAR(20) NOT NULL
+        CHECK (target_role IN ('CUSTOMER', 'PERFORMER', 'EVENT_ORGANIZER', 'ITEM_OWNER_RENTER')),
+    rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    author_requested_deletion BOOLEAN NOT NULL DEFAULT FALSE,
+    target_requested_deletion BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT reviews_distinct_users CHECK (author_id <> target_user_id),
+    CONSTRAINT reviews_one_per_deal UNIQUE (author_id, deal_id)
+);
+CREATE INDEX IF NOT EXISTS reviews_target_user_id_idx ON public.reviews(target_user_id);
+
+CREATE TABLE IF NOT EXISTS public.notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    text TEXT NOT NULL CHECK (btrim(text) <> ''),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX IF NOT EXISTS notifications_user_id_idx ON public.notifications(user_id);
+
+ALTER TABLE public.events ADD COLUMN IF NOT EXISTS cancel_reason TEXT CHECK (btrim(cancel_reason) <> '');
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS profile JSONB;
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS dispute_opened_by UUID REFERENCES public.users(id) ON DELETE RESTRICT;
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS dispute_reason TEXT;
+ALTER TABLE public.tasks DROP CONSTRAINT IF EXISTS tasks_review_timestamp_check;
+ALTER TABLE public.tasks ADD CONSTRAINT tasks_review_timestamp_check
+    CHECK (status <> 'IN_REVIEW' OR submitted_at IS NOT NULL);
 COMMIT;

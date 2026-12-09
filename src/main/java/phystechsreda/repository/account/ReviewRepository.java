@@ -10,6 +10,8 @@ public interface ReviewRepository {
 
     List<Review> findByTargetUserId(UUID targetUserId);
 
+    List<Review> findByAuthorId(UUID authorId);
+
     Review save(Review review);
 
     void deleteById(UUID reviewId);

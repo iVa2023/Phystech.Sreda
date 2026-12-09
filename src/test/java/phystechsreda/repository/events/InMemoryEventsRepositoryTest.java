@@ -2,6 +2,7 @@ package phystechsreda.repository.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.OffsetDateTime;
@@ -94,5 +95,25 @@ class InMemoryEventsRepositoryTest {
         repository.hide(event.id(), "Спам");
         repository.restore(event.id());
         assertEquals(1, repository.findVisible(10, 0).size());
+    }
+
+    @Test
+    void cancelledEventIsArchivedWithReason() {
+        EventListing event = repository.create(organizer, details("Вечер настольных игр"));
+        repository.publish(event.id(), organizer);
+        assertTrue(repository.cancel(event.id(), organizer, "Заболел ведущий"));
+        EventListing cancelled = repository.findById(event.id()).orElseThrow();
+        assertEquals(ListingStatus.ARCHIVED, cancelled.status());
+        assertEquals("Заболел ведущий", cancelled.cancelReason());
+        assertTrue(repository.findVisible(10, 0).isEmpty());
+    }
+
+    @Test
+    void onlyPublishedEventCanBeCancelled() {
+        EventListing event = repository.create(organizer, details("Вечер настольных игр"));
+        assertFalse(repository.cancel(event.id(), organizer, "Заболел ведущий"));
+        repository.publish(event.id(), organizer);
+        assertFalse(repository.cancel(event.id(), other, "Заболел ведущий"));
+        assertNull(repository.findById(event.id()).orElseThrow().cancelReason());
     }
 }

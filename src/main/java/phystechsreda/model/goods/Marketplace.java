@@ -1,6 +1,7 @@
 package phystechsreda.model.goods;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
@@ -96,16 +97,15 @@ public final class Marketplace {
         public boolean found;
         public Set<UUID> replies = new LinkedHashSet<>();
     }
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static final class Member {
         @JsonIgnore public UUID id;
         @JsonIgnore public String phone, name;
         @JsonIgnore public boolean accountBlocked;
-        public boolean blocked, muted;
-        public Set<UUID> favorites = new LinkedHashSet<>();
-        public Set<String> subscriptions = new LinkedHashSet<>();
+        @JsonIgnore public List<String> messages = new ArrayList<>();
+        public boolean blocked;
         public Map<UUID, Wanted> wanted = new LinkedHashMap<>();
         public Map<UUID, Complaint> taskComplaints = new LinkedHashMap<>();
-        public List<String> messages = new ArrayList<>();
     }
     public record Event(UUID owner, String status, String starts, String ends, String location) {
         public Event(UUID owner, String status, String starts) {

@@ -19,6 +19,10 @@ import phystechsreda.service.auth.AuthService;
 import phystechsreda.service.auth.DefaultAuthService;
 import phystechsreda.service.auth.PasswordHasher;
 import phystechsreda.service.auth.StubEmailVerifier;
+import phystechsreda.controller.notifications.NotificationsController;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
+import phystechsreda.service.notifications.DefaultNotificationService;
+import phystechsreda.service.notifications.NotificationService;
 import phystechsreda.support.ConsoleTest;
 import phystechsreda.support.TestUsers;
 
@@ -288,10 +292,27 @@ class DefaultConsoleControllerTest extends ConsoleTest {
         Section[] sections = {user -> opened.add("Личный кабинет")};
         Screen screen = screen("2", "moderator01@phystech.edu", "password1", "2");
 
-        new DefaultConsoleController(auth, home, new String[]{"Личный кабинет"}, sections, null, screen).run();
+        new DefaultConsoleController(auth, home, new String[]{"Личный кабинет"}, sections, null, null, screen).run();
 
         assertFalse(output().contains("Модерация"));
         assertTrue(output().contains("Такого пункта нет. Введите номер из списка."));
+    }
+
+    @Test
+    void notificationsItemShowsRedFlagForUnread() {
+        User user = TestUsers.user(1);
+        addUser(user);
+        NotificationService notifications = new DefaultNotificationService(new InMemoryNotificationRepository());
+        notifications.notify(user.id(), "Вас выбрали исполнителем");
+        Section[] sections = {current -> opened.add("Личный кабинет")};
+        Screen screen = screen("2", "user01@phystech.edu", "password1", "2", "");
+
+        new DefaultConsoleController(auth, home, new String[]{"Личный кабинет"}, sections,
+                new NotificationsController(notifications, screen), null, screen).run();
+
+        assertTrue(output().contains("2  Уведомления  \u001B[1;31m(!) новых: 1\u001B[0m"));
+        assertTrue(output().contains("Вас выбрали исполнителем"));
+        assertEquals(0, notifications.countUnread(user.id()));
     }
 
     @Test
@@ -301,22 +322,22 @@ class DefaultConsoleControllerTest extends ConsoleTest {
         Screen screen = screen();
 
         assertThrows(NullPointerException.class,
-                () -> new DefaultConsoleController(null, home, titles, sections, null, screen));
+                () -> new DefaultConsoleController(null, home, titles, sections, null, null, screen));
         assertThrows(NullPointerException.class,
-                () -> new DefaultConsoleController(auth, null, titles, sections, null, screen));
+                () -> new DefaultConsoleController(auth, null, titles, sections, null, null, screen));
         assertThrows(NullPointerException.class,
-                () -> new DefaultConsoleController(auth, home, null, sections, null, screen));
+                () -> new DefaultConsoleController(auth, home, null, sections, null, null, screen));
         assertThrows(NullPointerException.class,
-                () -> new DefaultConsoleController(auth, home, titles, null, null, screen));
+                () -> new DefaultConsoleController(auth, home, titles, null, null, null, screen));
         assertThrows(NullPointerException.class,
-                () -> new DefaultConsoleController(auth, home, titles, sections, null, null));
+                () -> new DefaultConsoleController(auth, home, titles, sections, null, null, null));
     }
 
     private void run(String... lines) {
         String[] titles = {"Личный кабинет", "Задания"};
         Section[] sections = {user -> opened.add("Личный кабинет"), this::brokenSection};
         Section moderation = user -> opened.add("Модерация");
-        new DefaultConsoleController(auth, home, titles, sections, moderation, screen(lines)).run();
+        new DefaultConsoleController(auth, home, titles, sections, null, moderation, screen(lines)).run();
     }
 
     private void brokenSection(User user) {

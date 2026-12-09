@@ -4,6 +4,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -50,6 +52,22 @@ public class JdbcUserRepository implements UserRepository {
             throw new IllegalArgumentException("id is null");
         }
         return findOne("SELECT * FROM users WHERE id = ?", id);
+    }
+
+    @Override
+    public List<User> findAll() {
+        try (Connection connection = source.getConnection();
+             PreparedStatement statement = connection.prepareStatement("SELECT * FROM users ORDER BY email");
+             ResultSet rs = statement.executeQuery()) {
+            boolean unifiedName = hasUnifiedName(connection);
+            List<User> all = new ArrayList<>();
+            while (rs.next()) {
+                all.add(readUser(rs, unifiedName));
+            }
+            return all;
+        } catch (SQLException e) {
+            throw new IllegalStateException("database error", e);
+        }
     }
 
     @Override

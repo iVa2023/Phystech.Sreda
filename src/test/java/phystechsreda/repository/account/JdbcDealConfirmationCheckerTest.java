@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import phystechsreda.model.events.EventListing;
 import phystechsreda.repository.common.Database;
+import phystechsreda.repository.events.JdbcEventRegistrationRepository;
+import phystechsreda.repository.events.JdbcEventsRepository;
 import phystechsreda.support.TestDatabase;
 import phystechsreda.support.TestUsers;
 
@@ -22,11 +26,15 @@ class JdbcDealConfirmationCheckerTest {
 
     private DataSource source;
     private JdbcDealConfirmationChecker checker;
+    private JdbcEventsRepository events;
+    private JdbcEventRegistrationRepository registrations;
 
     @BeforeEach
     void prepareUsers() {
         source = TestDatabase.source();
         checker = new JdbcDealConfirmationChecker(source);
+        events = new JdbcEventsRepository(source);
+        registrations = new JdbcEventRegistrationRepository(source);
         TestDatabase.insert(source, TestUsers.user(1));
         TestDatabase.insert(source, TestUsers.user(2));
         TestDatabase.insert(source, TestUsers.user(3));
@@ -111,5 +119,61 @@ class JdbcDealConfirmationCheckerTest {
             statement.setObject(3, assignee);
             statement.executeUpdate();
         }
+    }
+
+    @Test
+    void participantOfFinishedEventCanReviewOrganizer() {
+        UUID event = finishedEvent(null);
+        registrations.add(event, assignee);
+
+        assertTrue(checker.hasConfirmedDeal(event, assignee, customer));
+        assertFalse(checker.hasConfirmedDeal(event, customer, assignee));
+        assertFalse(checker.hasConfirmedDealBetween(assignee, customer));
+    }
+
+    @Test
+    void waitingListIsNotParticipant() {
+        UUID event = finishedEvent(1);
+        registrations.add(event, assignee);
+        registrations.add(event, TestUsers.id(3));
+
+        assertTrue(checker.hasConfirmedDeal(event, assignee, customer));
+        assertFalse(checker.hasConfirmedDeal(event, TestUsers.id(3), customer));
+    }
+
+    @Test
+    void upcomingEventIsNotDeal() {
+        OffsetDateTime startsAt = OffsetDateTime.now().plusDays(1);
+        UUID event = events.create(customer, new EventListing.Details("Кино", "Смотрим фильм", "Игры и кино",
+                "Клуб", startsAt, startsAt.plusHours(2), null)).id();
+        events.publish(event, customer);
+        registrations.add(event, assignee);
+
+        assertFalse(checker.hasConfirmedDeal(event, assignee, customer));
+    }
+
+    @Test
+    void cancelledEventIsNotDeal() {
+        UUID event = finishedEvent(null);
+        registrations.add(event, assignee);
+        events.cancel(event, customer, "Дождь");
+
+        assertFalse(checker.hasConfirmedDeal(event, assignee, customer));
+    }
+
+    @Test
+    void dealCheckFailsWhenDatabaseIsDown() {
+        DataSource closed = Database.dataSource("jdbc:postgresql://localhost:1/sreda_test", "sreda", "sreda");
+        JdbcDealConfirmationChecker closedChecker = new JdbcDealConfirmationChecker(closed);
+
+        assertThrows(IllegalStateException.class, () -> closedChecker.hasConfirmedDeal(task, customer, assignee));
+    }
+
+    private UUID finishedEvent(Integer capacity) {
+        OffsetDateTime startsAt = OffsetDateTime.now().minusHours(3);
+        UUID event = events.create(customer, new EventListing.Details("Кино", "Смотрим фильм", "Игры и кино",
+                "Клуб", startsAt, null, null, capacity)).id();
+        events.publish(event, customer);
+        return event;
     }
 }

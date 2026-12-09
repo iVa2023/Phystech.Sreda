@@ -225,12 +225,33 @@ class DefaultAuthServiceTest {
         assertEquals("Аккаунт заблокирован модератором. Причина: Спам", error.getMessage());
     }
 
+    @Test
+    void loginTreatsBrokenHashAsWrongPassword() {
+        users.insert(new StoredUser(TestUsers.user(1), "broken"));
+        DefaultAuthService strict = new DefaultAuthService(users, new StrictHasher(), new StubEmailVerifier());
+
+        assertEquals(AuthException.Code.INVALID_CREDENTIALS,
+                codeOf(() -> strict.login("user01@phystech.edu", "password1")));
+    }
+
     private RegistrationData data(String email) {
         return new RegistrationData(email, "password1", "Иван", "Петров", "+79001234567", School.FPMI, 2);
     }
 
     private AuthException.Code codeOf(Executable action) {
         return assertThrows(AuthException.class, action).code();
+    }
+
+    private static class StrictHasher implements PasswordHasher {
+        @Override
+        public String hash(String password) {
+            return "hashed:" + password;
+        }
+
+        @Override
+        public boolean matches(String password, String encodedHash) {
+            throw new IllegalArgumentException("Corrupted hash");
+        }
     }
 
     private static class PlainHasher implements PasswordHasher {

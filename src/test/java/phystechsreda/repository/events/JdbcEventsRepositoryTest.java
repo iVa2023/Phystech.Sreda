@@ -3,17 +3,20 @@ package phystechsreda.repository.events;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.events.EventListing;
+import phystechsreda.repository.common.Database;
 import phystechsreda.support.TestDatabase;
 import phystechsreda.support.TestUsers;
 
@@ -34,6 +37,11 @@ class JdbcEventsRepositoryTest {
     private EventListing.Details details(String title) {
         return new EventListing.Details(title, "Приходите играть", "Игры и кино", "Клуб общежития 6",
                 start, start.plusHours(2), new BigDecimal("200.00"));
+    }
+
+    private EventListing.Details withCapacity(String title, int capacity) {
+        return new EventListing.Details(title, "Приходите играть", "Игры и кино", "Клуб общежития 6",
+                start, null, null, capacity);
     }
 
     @Test
@@ -120,5 +128,48 @@ class JdbcEventsRepositoryTest {
         repository.hide(event.id(), "Спам");
         repository.restore(event.id());
         assertEquals(1, repository.findVisible(10, 0).size());
+    }
+
+    @Test
+    void eventWithoutCapacityHasNoLimit() {
+        EventListing event = repository.create(organizer.id(), details("Вечер настольных игр"));
+        assertNull(repository.findById(event.id()).orElseThrow().details().capacity());
+    }
+
+    @Test
+    void capacityIsSavedAndUpdated() {
+        EventListing event = repository.create(organizer.id(), withCapacity("Квиз", 20));
+        assertEquals(20, event.details().capacity());
+        repository.update(event.id(), organizer.id(), withCapacity("Квиз", 5));
+        assertEquals(5, repository.findById(event.id()).orElseThrow().details().capacity());
+    }
+
+    @Test
+    void cancelledEventIsArchivedWithReason() {
+        EventListing event = repository.create(organizer.id(), details("Вечер настольных игр"));
+        repository.publish(event.id(), organizer.id());
+        assertTrue(repository.cancel(event.id(), organizer.id(), "Заболел ведущий"));
+        EventListing cancelled = repository.findById(event.id()).orElseThrow();
+        assertEquals(ListingStatus.ARCHIVED, cancelled.status());
+        assertEquals("Заболел ведущий", cancelled.cancelReason());
+        assertTrue(repository.findVisible(10, 0).isEmpty());
+    }
+
+    @Test
+    void onlyPublishedEventCanBeCancelled() {
+        EventListing event = repository.create(organizer.id(), details("Вечер настольных игр"));
+        assertFalse(repository.cancel(event.id(), organizer.id(), "Заболел ведущий"));
+        repository.publish(event.id(), organizer.id());
+        assertFalse(repository.cancel(event.id(), other.id(), "Заболел ведущий"));
+        assertNull(repository.findById(event.id()).orElseThrow().cancelReason());
+    }
+
+    @Test
+    void cancelFailsWhenDatabaseIsDown() {
+        DataSource closed = Database.dataSource("jdbc:postgresql://localhost:1/sreda_test", "sreda", "sreda");
+        JdbcEventsRepository closedRepository = new JdbcEventsRepository(closed);
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> closedRepository.cancel(UUID.randomUUID(), organizer.id(), "Заболел ведущий"));
+        assertEquals("Не удалось отменить событие.", error.getMessage());
     }
 }

@@ -20,15 +20,26 @@ import phystechsreda.model.auth.School;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.tasks.TaskListing;
 import phystechsreda.repository.account.InMemoryAccountRepository;
+import phystechsreda.repository.account.InMemoryDealConfirmationChecker;
+import phystechsreda.repository.account.InMemoryReviewRepository;
 import phystechsreda.repository.auth.InMemoryUserRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
+import phystechsreda.service.account.DefaultAccountService;
+import phystechsreda.service.notifications.DefaultNotificationService;
 import phystechsreda.support.TestUsers;
 
 class DefaultTaskServiceTest {
     private final InMemoryTasksRepository tasks = new InMemoryTasksRepository();
     private final InMemoryAccountRepository profiles = new InMemoryAccountRepository();
     private final InMemoryUserRepository users = new InMemoryUserRepository();
-    private final DefaultTaskService service = new DefaultTaskService(tasks, profiles, users);
+    private final InMemoryReviewRepository reviews = new InMemoryReviewRepository();
+    private final DefaultNotificationService notifications =
+            new DefaultNotificationService(new InMemoryNotificationRepository());
+    private final DefaultAccountService accounts = new DefaultAccountService(profiles, reviews,
+            new InMemoryDealConfirmationChecker(tasks));
+    private final DefaultTaskService service = new DefaultTaskService(tasks, profiles, users, reviews, accounts,
+            notifications);
     private final User customer = TestUsers.user(1);
     private final User viewer = TestUsers.user(2);
     private final OffsetDateTime deadline = OffsetDateTime.now().plusDays(3);
@@ -60,7 +71,10 @@ class DefaultTaskServiceTest {
 
     @Test
     void constructorRejectsMissingRepository() {
-        assertThrows(IllegalArgumentException.class, () -> new DefaultTaskService(null, profiles, users));
+        assertThrows(IllegalArgumentException.class, () -> new DefaultTaskService(null, profiles, users, reviews, accounts, notifications));
+        assertThrows(IllegalArgumentException.class, () -> new DefaultTaskService(tasks, profiles, users, null, accounts, notifications));
+        assertThrows(IllegalArgumentException.class, () -> new DefaultTaskService(tasks, profiles, users, reviews, null, notifications));
+        assertThrows(IllegalArgumentException.class, () -> new DefaultTaskService(tasks, profiles, users, reviews, accounts, null));
     }
 
     @Test

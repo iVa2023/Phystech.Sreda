@@ -24,7 +24,7 @@ class PublicAccountViewTest {
     void averageHasTwoDecimalsAndCount() {
         List<Review> reviews = List.of(review(4), review(5));
 
-        assertEquals("4.50 / 5.00 (2)", PublicAccountView.formatAverage(reviews));
+        assertEquals("4.50 из 5, оценок: 2", PublicAccountView.formatAverage(reviews));
     }
 
     @Test

@@ -18,11 +18,16 @@ import phystechsreda.model.auth.School;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.tasks.TaskListing;
 import phystechsreda.repository.account.InMemoryAccountRepository;
+import phystechsreda.repository.account.InMemoryDealConfirmationChecker;
+import phystechsreda.repository.account.InMemoryReviewRepository;
 import phystechsreda.repository.auth.InMemoryUserRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
 import phystechsreda.repository.moderation.InMemoryComplaintRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
+import phystechsreda.service.account.DefaultAccountService;
 import phystechsreda.service.moderation.DefaultModerationService;
+import phystechsreda.service.notifications.DefaultNotificationService;
 import phystechsreda.service.tasks.DefaultTaskService;
 import phystechsreda.support.ConsoleTest;
 import phystechsreda.support.TestUsers;
@@ -30,9 +35,15 @@ import phystechsreda.support.TestUsers;
 class DefaultTaskControllerTest extends ConsoleTest {
     private final InMemoryUserRepository users = new InMemoryUserRepository();
     private final InMemoryTasksRepository tasks = new InMemoryTasksRepository();
-    private final DefaultTaskService service = new DefaultTaskService(tasks, new InMemoryAccountRepository(), users);
+    private final InMemoryAccountRepository profiles = new InMemoryAccountRepository();
+    private final InMemoryReviewRepository reviews = new InMemoryReviewRepository();
+    private final DefaultNotificationService notifications =
+            new DefaultNotificationService(new InMemoryNotificationRepository());
+    private final DefaultTaskService service = new DefaultTaskService(tasks, profiles, users, reviews,
+            new DefaultAccountService(profiles, reviews, new InMemoryDealConfirmationChecker(tasks)), notifications);
     private final DefaultModerationService moderation = new DefaultModerationService(
-            new InMemoryComplaintRepository(), users, tasks, new InMemoryEventsRepository(), null);
+            new InMemoryComplaintRepository(), users, tasks, new InMemoryEventsRepository(), null,
+            new DefaultNotificationService(new InMemoryNotificationRepository()));
     private final User author = TestUsers.user(1);
     private final User reader = TestUsers.user(2);
     private final User moderator = TestUsers.moderator(3);
@@ -94,6 +105,7 @@ class DefaultTaskControllerTest extends ConsoleTest {
         assertTrue(output().contains("Все задания"));
         assertTrue(output().contains("Опубликовать задание"));
         assertTrue(output().contains("Мои задания"));
+        assertTrue(output().contains("Моя работа"));
     }
 
     @Test
@@ -155,6 +167,7 @@ class DefaultTaskControllerTest extends ConsoleTest {
         assertTrue(output().contains("Java, Python"));
         assertTrue(output().contains("не ниже 4"));
         assertTrue(output().contains("Пользователь Номер1, +79000000001"));
+        assertTrue(output().contains("Откликнуться"));
         assertTrue(output().contains("Пожаловаться"));
     }
 
@@ -179,7 +192,7 @@ class DefaultTaskControllerTest extends ConsoleTest {
     @Test
     void readerCanComplainAboutTask() {
         addPaidTask("Помочь с Java");
-        open(reader, "1", "1", "1", "Обман");
+        open(reader, "1", "1", "2", "Обман");
         assertTrue(output().contains("Жалоба отправлена модератору."));
         assertEquals(1, moderation.findOpenComplaints(moderator.id()).size());
     }
@@ -187,7 +200,7 @@ class DefaultTaskControllerTest extends ConsoleTest {
     @Test
     void moderatorCanHideTask() {
         TaskListing task = addPaidTask("Помочь с Java");
-        open(moderator, "1", "1", "1", "Запрещено");
+        open(moderator, "1", "1", "2", "Запрещено");
         assertTrue(output().contains("Скрыть объявление"));
         assertTrue(output().contains("Объявление скрыто из каталога."));
         assertEquals("Запрещено", tasks.findById(task.id()).orElseThrow().hiddenReason());
@@ -444,10 +457,20 @@ class DefaultTaskControllerTest extends ConsoleTest {
     }
 
     @Test
-    void myTasksShowStatusAndReward() {
+    void myTasksShowStatusAndApplications() {
         addPaidTask("Помочь с Java");
         open(author, "4");
-        assertTrue(output().contains("Открыто | Программирование | оплата 300 руб. | до " + deadlineText()));
+        assertTrue(output().contains("Помочь с Java — Открыто — 0 откликов"));
+    }
+
+    @Test
+    void myTaskScreenShowsStatusAndReward() {
+        addPaidTask("Помочь с Java");
+        open(author, "4", "1");
+        assertTrue(output().contains("Открыто"));
+        assertTrue(output().contains("Программирование"));
+        assertTrue(output().contains("оплата 300 руб."));
+        assertTrue(output().contains("до " + deadlineText()));
     }
 
     @Test
@@ -455,14 +478,16 @@ class DefaultTaskControllerTest extends ConsoleTest {
         TaskListing task = addPaidTask("Помочь с Java");
         tasks.withdraw(task.id(), author.id());
         open(author, "4");
-        assertTrue(output().contains("Отменено | "));
+        assertTrue(output().contains("Помочь с Java — Отменено"));
+        assertFalse(output().contains("Отменено — 0 откликов"));
     }
 
     @Test
     void myTasksShowModeratorReason() {
         TaskListing task = addPaidTask("Помочь с Java");
         tasks.hide(task.id(), "Спам");
-        open(author, "4");
-        assertTrue(output().contains("Скрыто модератором: Спам"));
+        open(author, "4", "1");
+        assertTrue(output().contains("скрыто модератором: Спам"));
+        assertTrue(output().contains("Скрыто модератором"));
     }
 }

@@ -1,12 +1,17 @@
 package phystechsreda.service.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -16,27 +21,47 @@ import phystechsreda.model.account.AccountProfile;
 import phystechsreda.model.account.AccountStatus;
 import phystechsreda.model.account.ModerationStanding;
 import phystechsreda.model.account.RestrictionType;
+import phystechsreda.model.account.Review;
+import phystechsreda.model.account.ReviewRole;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.events.EventListing;
+import phystechsreda.model.events.EventRegistrations;
+import phystechsreda.model.notifications.Notification;
 import phystechsreda.repository.account.InMemoryAccountRepository;
+import phystechsreda.repository.account.InMemoryDealConfirmationChecker;
+import phystechsreda.repository.account.InMemoryReviewRepository;
 import phystechsreda.repository.auth.InMemoryUserRepository;
+import phystechsreda.repository.events.InMemoryEventRegistrationRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
+import phystechsreda.repository.tasks.InMemoryTasksRepository;
+import phystechsreda.service.account.DefaultAccountService;
+import phystechsreda.service.notifications.DefaultNotificationService;
 import phystechsreda.support.TestUsers;
 
 class DefaultEventServiceTest {
     private final InMemoryEventsRepository events = new InMemoryEventsRepository();
+    private final InMemoryEventRegistrationRepository registrations = new InMemoryEventRegistrationRepository();
     private final InMemoryAccountRepository profiles = new InMemoryAccountRepository();
     private final InMemoryUserRepository users = new InMemoryUserRepository();
-    private final DefaultEventService service = new DefaultEventService(events, profiles, users);
+    private final InMemoryReviewRepository reviews = new InMemoryReviewRepository();
+    private final DefaultNotificationService notifications =
+            new DefaultNotificationService(new InMemoryNotificationRepository());
+    private final DefaultAccountService accounts = new DefaultAccountService(profiles, reviews,
+            new InMemoryDealConfirmationChecker(new InMemoryTasksRepository(), events, registrations));
+    private final DefaultEventService service = new DefaultEventService(events, registrations, profiles, users,
+            reviews, accounts, notifications);
     private final User organizer = TestUsers.user(1);
     private final User other = TestUsers.user(2);
+    private final User third = TestUsers.user(3);
     private final OffsetDateTime start = OffsetDateTime.now().plusDays(5);
 
     @BeforeEach
     void addUsers() {
         users.insert(TestUsers.stored(organizer));
         users.insert(TestUsers.stored(other));
+        users.insert(TestUsers.stored(third));
         profiles.save(verifiedProfile(organizer));
         profiles.save(verifiedProfile(other));
     }
@@ -68,6 +93,38 @@ class DefaultEventServiceTest {
         return service.publishEvent(organizer.id(), draft(title).id());
     }
 
+    private EventListing publishedWithCapacity(String title, Integer capacity, OffsetDateTime startsAt) {
+        EventListing event = service.createEventDraft(organizer.id(), new EventListing.Details(title,
+                "Приходите играть", "Игры и кино", "Клуб общежития 6", startsAt, null, null, capacity));
+        return service.publishEvent(organizer.id(), event.id());
+    }
+
+    private EventListing startedEvent() {
+        EventListing event = events.create(organizer.id(), details("Кино", OffsetDateTime.now().minusHours(1), null));
+        events.publish(event.id(), organizer.id());
+        return events.findById(event.id()).orElseThrow();
+    }
+
+    private EventListing finishedEvent(Integer capacity) {
+        OffsetDateTime startsAt = OffsetDateTime.now().minusHours(3);
+        EventListing event = events.create(organizer.id(), new EventListing.Details("Кино", "Смотрим фильм",
+                "Игры и кино", "Клуб", startsAt, startsAt.plusHours(2), null, capacity));
+        events.publish(event.id(), organizer.id());
+        return events.findById(event.id()).orElseThrow();
+    }
+
+    private List<String> inbox(User user) {
+        List<String> texts = new ArrayList<>();
+        for (Notification notification : notifications.findAll(user.id())) {
+            texts.add(notification.text());
+        }
+        return texts;
+    }
+
+    private String registerError(UUID userId, EventListing event) {
+        return assertThrows(IllegalStateException.class, () -> service.register(userId, event.id())).getMessage();
+    }
+
     private String createError(EventListing.Details details) {
         return assertThrows(IllegalArgumentException.class,
                 () -> service.createEventDraft(organizer.id(), details)).getMessage();
@@ -80,7 +137,20 @@ class DefaultEventServiceTest {
 
     @Test
     void constructorRejectsMissingRepository() {
-        assertThrows(NullPointerException.class, () -> new DefaultEventService(null, profiles, users));
+        assertThrows(NullPointerException.class,
+                () -> new DefaultEventService(null, registrations, profiles, users, reviews, accounts, notifications));
+        assertThrows(NullPointerException.class,
+                () -> new DefaultEventService(events, null, profiles, users, reviews, accounts, notifications));
+    }
+
+    @Test
+    void constructorRejectsMissingReviewParts() {
+        assertThrows(NullPointerException.class,
+                () -> new DefaultEventService(events, registrations, profiles, users, null, accounts, notifications));
+        assertThrows(NullPointerException.class,
+                () -> new DefaultEventService(events, registrations, profiles, users, reviews, null, notifications));
+        assertThrows(NullPointerException.class,
+                () -> new DefaultEventService(events, registrations, profiles, users, reviews, accounts, null));
     }
 
     @Test
@@ -372,5 +442,410 @@ class DefaultEventServiceTest {
         List<EventListing> found = service.findUpcomingEvents(null, null, true);
         assertEquals(1, found.size());
         assertEquals("Бесплатный квиз", found.getFirst().details().title());
+    }
+
+    @Test
+    void capacityIsKept() {
+        EventListing event = publishedWithCapacity("Квиз", 20, start);
+        assertEquals(20, event.details().capacity());
+    }
+
+    @Test
+    void zeroCapacityIsRejected() {
+        EventListing.Details details = new EventListing.Details("Кино", "Смотрим фильм", "Игры и кино",
+                "Клуб", start, null, null, 0);
+        assertEquals("Число мест должно быть больше нуля.", createError(details));
+    }
+
+    @Test
+    void userCanRegister() {
+        EventListing event = published("Кино");
+        EventRegistrations registrations = service.register(other.id(), event.id());
+        assertEquals(List.of(other.id()), registrations.participants());
+    }
+
+    @Test
+    void lateUserGoesToWaitingList() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        EventRegistrations registrations = service.register(third.id(), event.id());
+        assertEquals(List.of(other.id()), registrations.participants());
+        assertEquals(1, registrations.waitingPlace(third.id()));
+    }
+
+    @Test
+    void cancelMovesWaitingUserToParticipants() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        service.cancelRegistration(other.id(), event.id());
+        EventRegistrations registrations = service.findRegistrations(event.id());
+        assertEquals(List.of(third.id()), registrations.participants());
+        assertTrue(registrations.waitingList().isEmpty());
+    }
+
+    @Test
+    void registrationsKeepCapacity() {
+        EventListing event = publishedWithCapacity("Квиз", 5, start);
+        assertEquals(5, service.findRegistrations(event.id()).capacity());
+    }
+
+    @Test
+    void registrationsOfUnknownEventAreNotFound() {
+        assertThrows(IllegalArgumentException.class, () -> service.findRegistrations(UUID.randomUUID()));
+    }
+
+    @Test
+    void secondRegistrationIsRejected() {
+        EventListing event = published("Кино");
+        service.register(other.id(), event.id());
+        assertEquals("Вы уже записаны на это событие.", registerError(other.id(), event));
+    }
+
+    @Test
+    void organizerCannotRegister() {
+        EventListing event = published("Кино");
+        assertEquals("Организатор не может записаться на своё событие.", registerError(organizer.id(), event));
+    }
+
+    @Test
+    void draftIsClosedForRegistration() {
+        EventListing event = draft("Кино");
+        assertEquals("Событие ещё не опубликовано, запись закрыта.", registerError(other.id(), event));
+    }
+
+    @Test
+    void archivedEventIsClosedForRegistration() {
+        EventListing event = published("Кино");
+        service.archiveEvent(organizer.id(), event.id());
+        assertEquals("Событие убрано в архив, запись закрыта.", registerError(other.id(), event));
+    }
+
+    @Test
+    void hiddenEventIsClosedForRegistration() {
+        EventListing event = published("Кино");
+        events.hide(event.id(), "Спам");
+        assertEquals("Событие скрыто модератором, запись закрыта.", registerError(other.id(), event));
+    }
+
+    @Test
+    void startedEventIsClosedForRegistration() {
+        assertEquals("Событие уже началось, запись закрыта.", registerError(other.id(), startedEvent()));
+    }
+
+    @Test
+    void publishedFutureEventIsOpen() {
+        assertNull(service.registrationClosedReason(published("Кино")));
+    }
+
+    @Test
+    void registerRequiresUserId() {
+        EventListing event = published("Кино");
+        assertThrows(NullPointerException.class, () -> service.register(null, event.id()));
+    }
+
+    @Test
+    void cancelWithoutRegistrationIsRejected() {
+        EventListing event = published("Кино");
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.cancelRegistration(other.id(), event.id()));
+        assertEquals("Вы не записаны на это событие.", error.getMessage());
+    }
+
+    @Test
+    void cancelRequiresIds() {
+        assertThrows(NullPointerException.class, () -> service.cancelRegistration(null, UUID.randomUUID()));
+        assertThrows(NullPointerException.class, () -> service.cancelRegistration(other.id(), null));
+    }
+
+    @Test
+    void myRegistrationsAreSortedByStart() {
+        EventListing later = publishedWithCapacity("Позже", null, start.plusDays(2));
+        EventListing earlier = publishedWithCapacity("Раньше", null, start);
+        service.register(other.id(), later.id());
+        service.register(other.id(), earlier.id());
+        List<EventListing> found = service.findMyRegistrations(other.id());
+        assertEquals("Раньше", found.get(0).details().title());
+        assertEquals("Позже", found.get(1).details().title());
+    }
+
+    @Test
+    void oldFinishedEventsLeaveMyRegistrations() {
+        EventListing event = events.create(organizer.id(), new EventListing.Details("Кино", "Смотрим фильм",
+                "Игры и кино", "Клуб", OffsetDateTime.now().minusDays(40), null, null));
+        registrations.add(event.id(), other.id());
+        assertTrue(service.findMyRegistrations(other.id()).isEmpty());
+    }
+
+    @Test
+    void recentlyFinishedEventStaysInMyRegistrations() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        assertEquals(List.of(event), service.findMyRegistrations(other.id()));
+    }
+
+    @Test
+    void myRegistrationsRequireUserId() {
+        assertThrows(NullPointerException.class, () -> service.findMyRegistrations(null));
+    }
+
+    @Test
+    void otherUsersDoNotSeeMyRegistrations() {
+        service.register(other.id(), published("Кино").id());
+        assertFalse(service.findMyRegistrations(other.id()).isEmpty());
+        assertTrue(service.findMyRegistrations(third.id()).isEmpty());
+    }
+
+    @Test
+    void finishedEventIsFinished() {
+        assertTrue(service.isFinished(finishedEvent(null)));
+        assertFalse(service.isFinished(published("Кино")));
+    }
+
+    @Test
+    void finishedEventIsClosedForRegistration() {
+        assertEquals("Событие уже прошло, запись закрыта.", registerError(other.id(), finishedEvent(null)));
+    }
+
+    @Test
+    void organizerCanCancelEvent() {
+        EventListing event = published("Кино");
+        service.cancelEvent(organizer.id(), event.id(), "  Заболел ведущий ");
+        EventListing cancelled = events.findById(event.id()).orElseThrow();
+        assertEquals("Заболел ведущий", cancelled.cancelReason());
+        assertEquals(ListingStatus.ARCHIVED, cancelled.status());
+        assertTrue(service.findUpcomingEvents(null, null, false).isEmpty());
+    }
+
+    @Test
+    void cancelNotifiesParticipantsAndWaitingList() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        service.cancelEvent(organizer.id(), event.id(), "Заболел ведущий");
+        assertEquals("Событие «Квиз» отменено: Заболел ведущий", inbox(other).getFirst());
+        assertEquals("Событие «Квиз» отменено: Заболел ведущий", inbox(third).getFirst());
+    }
+
+    @Test
+    void cancelledEventIsClosedForRegistration() {
+        EventListing event = published("Кино");
+        service.cancelEvent(organizer.id(), event.id(), "Заболел ведущий");
+        assertEquals("Событие отменено, запись закрыта.", registerError(other.id(), event));
+    }
+
+    @Test
+    void otherUserCannotCancelEvent() {
+        EventListing event = published("Кино");
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.cancelEvent(other.id(), event.id(), "Не хочу"));
+        assertEquals("Отменить можно только собственное событие.", error.getMessage());
+    }
+
+    @Test
+    void draftCannotBeCancelled() {
+        EventListing event = draft("Кино");
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.cancelEvent(organizer.id(), event.id(), "Не хочу"));
+        assertEquals("Отменить можно только опубликованное событие.", error.getMessage());
+    }
+
+    @Test
+    void finishedEventCannotBeCancelled() {
+        EventListing event = finishedEvent(null);
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.cancelEvent(organizer.id(), event.id(), "Не хочу"));
+        assertEquals("Событие уже прошло, отменить его нельзя.", error.getMessage());
+    }
+
+    @Test
+    void cancelNeedsReason() {
+        EventListing event = published("Кино");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.cancelEvent(organizer.id(), event.id(), " "));
+        assertEquals("Поле «Причина отмены» обязательно.", error.getMessage());
+    }
+
+    @Test
+    void movedEventNotifiesEveryone() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        OffsetDateTime later = start.plusDays(1);
+        service.updateEvent(organizer.id(), event.id(), new EventListing.Details("Квиз", "Приходите играть",
+                "Игры и кино", "Читальный зал", later, null, null, 1));
+        String time = later.atZoneSameInstant(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"));
+        String text = "Событие «Квиз» перенесено: теперь " + time + ", Читальный зал";
+        assertEquals(text, inbox(other).getFirst());
+        assertEquals(text, inbox(third).getFirst());
+    }
+
+    @Test
+    void newPlaceAloneNotifiesEveryone() {
+        EventListing event = published("Кино");
+        service.register(other.id(), event.id());
+        service.updateEvent(organizer.id(), event.id(), new EventListing.Details("Кино", "Приходите играть",
+                "Игры и кино", "Читальный зал", start, start.plusHours(2), null));
+        assertTrue(inbox(other).getFirst().endsWith(", Читальный зал"));
+    }
+
+    @Test
+    void newTitleSendsNothing() {
+        EventListing event = published("Кино");
+        service.register(other.id(), event.id());
+        service.updateEvent(organizer.id(), event.id(), details("Большое кино"));
+        assertTrue(inbox(other).isEmpty());
+    }
+
+    @Test
+    void moreCapacityMovesWaitingUserUp() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        service.updateEvent(organizer.id(), event.id(), new EventListing.Details("Квиз", "Приходите играть",
+                "Игры и кино", "Клуб общежития 6", start, null, null, 2));
+        assertEquals(List.of("Событие «Квиз»: освободилось место, вы в списке участников"), inbox(third));
+        assertTrue(inbox(other).isEmpty());
+    }
+
+    @Test
+    void registrationNotifiesOrganizer() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        assertEquals(List.of("Событие «Квиз»: в листе ожидания — Пользователь Номер3",
+                "Событие «Квиз»: новый участник — Пользователь Номер2"), inbox(organizer));
+    }
+
+    @Test
+    void unknownUserIsNamedInNotification() {
+        EventListing event = published("Кино");
+        service.register(TestUsers.id(9), event.id());
+        assertEquals("Событие «Кино»: новый участник — неизвестный пользователь", inbox(organizer).getFirst());
+    }
+
+    @Test
+    void cancelledRegistrationNotifiesOrganizer() {
+        EventListing event = published("Кино");
+        service.register(other.id(), event.id());
+        service.cancelRegistration(other.id(), event.id());
+        assertEquals("Событие «Кино»: запись отменена — Пользователь Номер2", inbox(organizer).getFirst());
+    }
+
+    @Test
+    void movedUpUserIsNotified() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        service.cancelRegistration(other.id(), event.id());
+        assertEquals(List.of("Событие «Квиз»: освободилось место, вы в списке участников"), inbox(third));
+    }
+
+    @Test
+    void leavingWaitingListMovesNobody() {
+        EventListing event = publishedWithCapacity("Квиз", 1, start);
+        service.register(other.id(), event.id());
+        service.register(third.id(), event.id());
+        service.cancelRegistration(third.id(), event.id());
+        assertTrue(inbox(other).isEmpty());
+    }
+
+    @Test
+    void finishedRegistrationCannotBeCancelled() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.cancelRegistration(other.id(), event.id()));
+        assertEquals("Событие уже прошло, запись отменить нельзя.", error.getMessage());
+    }
+
+    @Test
+    void participantCanReviewFinishedEvent() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        assertTrue(service.canReview(other.id(), event));
+        assertFalse(service.canReview(third.id(), event));
+    }
+
+    @Test
+    void upcomingEventCannotBeReviewed() {
+        EventListing event = published("Кино");
+        service.register(other.id(), event.id());
+        assertFalse(service.canReview(other.id(), event));
+    }
+
+    @Test
+    void waitingUserCannotReview() {
+        EventListing event = finishedEvent(1);
+        registrations.add(event.id(), other.id());
+        registrations.add(event.id(), third.id());
+        assertFalse(service.canReview(third.id(), event));
+    }
+
+    @Test
+    void cancelledEventCannotBeReviewed() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        events.cancel(event.id(), organizer.id(), "Дождь");
+        assertFalse(service.canReview(other.id(), events.findById(event.id()).orElseThrow()));
+    }
+
+    @Test
+    void participantLeavesReviewOfOrganizer() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        service.leaveReview(other.id(), event.id(), 5, "Было весело");
+        Review review = service.findEventReviews(event.id()).getFirst();
+        assertEquals(organizer.id(), review.targetUserId());
+        assertEquals(ReviewRole.EVENT_ORGANIZER, review.targetRole());
+        assertEquals("Было весело", review.comment());
+        assertFalse(service.canReview(other.id(), event));
+        assertEquals("Событие «Кино»: новый отзыв, оценка 5 из 5", inbox(organizer).getFirst());
+    }
+
+    @Test
+    void secondReviewIsRejected() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        service.leaveReview(other.id(), event.id(), 5, "");
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.leaveReview(other.id(), event.id(), 4, ""));
+        assertEquals("Отзыв оставляют участники прошедшего события, один раз.", error.getMessage());
+    }
+
+    @Test
+    void wrongRatingIsRejected() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.leaveReview(other.id(), event.id(), 6, ""));
+        assertEquals("Оценка — число от 1 до 5.", error.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.leaveReview(other.id(), event.id(), 0, ""));
+    }
+
+    @Test
+    void organizerRatingIsAverageOfEventReviews() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), other.id());
+        registrations.add(event.id(), third.id());
+        service.leaveReview(other.id(), event.id(), 5, "");
+        service.leaveReview(third.id(), event.id(), 4, "");
+        assertEquals(new BigDecimal("4.50"), service.organizerRating(organizer.id()));
+        assertEquals(2, service.findEventReviews(event.id()).size());
+    }
+
+    @Test
+    void organizerWithoutReviewsHasNoRating() {
+        assertNull(service.organizerRating(organizer.id()));
+    }
+
+    @Test
+    void otherReviewsDoNotCount() {
+        EventListing event = finishedEvent(null);
+        reviews.save(new Review(UUID.randomUUID(), other.id(), organizer.id(), UUID.randomUUID(),
+                ReviewRole.PERFORMER, 1, "", Instant.now(), false, false));
+        assertNull(service.organizerRating(organizer.id()));
+        assertTrue(service.findEventReviews(event.id()).isEmpty());
     }
 }

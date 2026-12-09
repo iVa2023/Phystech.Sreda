@@ -46,6 +46,19 @@ class InMemoryReviewRepositoryTest {
     }
 
     @Test
+    void reviewsOfAuthorAreNewestFirst() {
+        Instant now = Instant.now();
+        Review older = repository.save(new Review(UUID.randomUUID(), author, target, UUID.randomUUID(),
+                ReviewRole.CUSTOMER, 4, "", now.minusSeconds(60), false, false));
+        Review newer = repository.save(new Review(UUID.randomUUID(), author, UUID.randomUUID(), UUID.randomUUID(),
+                ReviewRole.PERFORMER, 5, "", now, false, false));
+        repository.save(new Review(UUID.randomUUID(), target, author, UUID.randomUUID(),
+                ReviewRole.PERFORMER, 5, "", now, false, false));
+
+        assertEquals(List.of(newer, older), repository.findByAuthorId(author));
+    }
+
+    @Test
     void deletedReviewIsGone() {
         Review review = repository.save(review(target, "2026-11-01T10:00:00Z"));
 
@@ -58,6 +71,7 @@ class InMemoryReviewRepositoryTest {
     void nullArgumentsAreRejected() {
         assertThrows(IllegalArgumentException.class, () -> repository.findById(null));
         assertThrows(IllegalArgumentException.class, () -> repository.findByTargetUserId(null));
+        assertThrows(IllegalArgumentException.class, () -> repository.findByAuthorId(null));
         assertThrows(IllegalArgumentException.class, () -> repository.save(null));
         assertThrows(IllegalArgumentException.class, () -> repository.deleteById(null));
     }

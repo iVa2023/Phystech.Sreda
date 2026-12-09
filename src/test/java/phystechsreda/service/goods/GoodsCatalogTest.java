@@ -2,6 +2,7 @@ package phystechsreda.service.goods;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -21,7 +23,11 @@ import phystechsreda.model.goods.Marketplace.Item;
 import phystechsreda.model.goods.Marketplace.Member;
 import phystechsreda.model.goods.Marketplace.Offer;
 import phystechsreda.model.goods.Marketplace.Period;
+import phystechsreda.model.goods.Marketplace.Rating;
+import phystechsreda.model.goods.Marketplace.Request;
 import phystechsreda.model.goods.Marketplace.Terms;
+import phystechsreda.service.goods.GoodsCatalog.Dispute;
+import phystechsreda.service.goods.GoodsCatalog.WantedRow;
 
 class GoodsCatalogTest {
     private final Marketplace market = new Marketplace();
@@ -38,6 +44,10 @@ class GoodsCatalogTest {
         member.phone = phone;
         market.members.put(member.id, member);
         return member.id;
+    }
+
+    private List<String> messages(UUID user) {
+        return market.members.get(user).messages;
     }
 
     private GoodsCatalog as(UUID user) {
@@ -361,13 +371,6 @@ class GoodsCatalogTest {
         assertEquals(List.of(item + " | Чайник | SALE | Свободна", draft + " | Стул | SALE | DRAFT"), rows);
     }
 
-    @Test
-    void dashboardListsFavorites() {
-        UUID item = publish("Чайник", Offer.SALE);
-        as(renter).favorite(item);
-
-        assertEquals(List.of(item + " | Чайник | SALE | Свободна"), as(renter).dashboard("избранное"));
-    }
 
     @Test
     void dashboardListsIncomingRequests() {
@@ -436,13 +439,10 @@ class GoodsCatalogTest {
     }
 
     @Test
-    void dashboardShowsNotifications() {
+    void newRequestIsSentToOwner() {
         buy(publish("Чайник", Offer.SALE));
 
-        List<String> rows = as(owner).dashboard("уведомления");
-
-        assertEquals(1, rows.size());
-        assertTrue(rows.getFirst().contains("Новый запрос BUY"));
+        assertEquals(List.of("Вещь «Чайник», покупка: новая заявка, ждёт ответа владельца"), messages(owner));
     }
 
     @Test
@@ -452,62 +452,18 @@ class GoodsCatalogTest {
         assertTrue(as(owner).dashboard("архив").isEmpty());
     }
 
-    @Test
-    void favoriteTwiceRemovesItem() {
-        UUID item = publish("Чайник", Offer.SALE);
-        as(renter).favorite(item);
-        as(renter).favorite(item);
 
-        assertTrue(as(renter).dashboard("избранное").isEmpty());
-    }
+
+
+
+
 
     @Test
-    void hiddenItemCannotBeFavorite() {
-        UUID item = publish("Чайник", Offer.SALE);
-        as(owner).hide(item, false);
-
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> as(renter).favorite(item));
-
-        assertEquals("Вещь недоступна.", error.getMessage());
-    }
-
-    @Test
-    void subscriptionIsSavedInLowerCase() {
-        as(renter).subscribe("  Техника ");
-
-        assertEquals(List.of("техника"), as(renter).dashboard("подписки"));
-    }
-
-    @Test
-    void subscribeTwiceRemovesSubscription() {
-        as(renter).subscribe("техника");
-        as(renter).subscribe("техника");
-
-        assertTrue(as(renter).dashboard("подписки").isEmpty());
-    }
-
-    @Test
-    void emptySubscriptionIsRejected() {
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> as(renter).subscribe(" "));
-
-        assertEquals("Введите категорию или поисковый запрос.", error.getMessage());
-    }
-
-    @Test
-    void subscriberHearsAboutNewItem() {
-        as(renter).subscribe("техника");
-        publish("Чайник", Offer.SALE);
-
-        assertTrue(as(renter).dashboard("уведомления").getFirst().contains("Опубликована вещь: Чайник"));
-    }
-
-    @Test
-    void mutedUserGetsNoNotifications() {
-        as(renter).mute(true);
+    void bothSidesGetEveryNotification() {
         buy(publish("Чайник", Offer.SALE));
 
-        assertTrue(as(renter).dashboard("уведомления").isEmpty());
-        assertEquals(1, as(owner).dashboard("уведомления").size());
+        assertEquals(1, messages(renter).size());
+        assertEquals(1, messages(owner).size());
     }
 
     @Test
@@ -530,7 +486,7 @@ class GoodsCatalogTest {
         String row = as(renter).wantedList().getFirst();
 
         assertTrue(row.contains("предложенные вещи: [" + tent + "]"));
-        assertTrue(as(renter).dashboard("уведомления").getLast().contains("Ищу палатку"));
+        assertTrue(messages(renter).getLast().contains("Ищу палатку"));
     }
 
     @Test
@@ -648,6 +604,131 @@ class GoodsCatalogTest {
         as(moderator).resolve(item, complaint, "Проверено");
 
         assertTrue(as(moderator).moderation().isEmpty());
+    }
+
+
+    @Test
+    void messagesKeepOrderOfEvents() {
+        UUID request = buy(publish("Чайник", Offer.SALE));
+        as(owner).decide(request, true);
+
+        assertTrue(messages(renter).getFirst().contains("новая заявка"));
+        assertTrue(messages(renter).getLast().contains("заявка одобрена"));
+    }
+
+    @Test
+    void messageHasNoTimeOrId() {
+        UUID request = buy(publish("Чайник", Offer.SALE));
+
+        String text = messages(owner).getFirst();
+        assertTrue(text.startsWith("Вещь «Чайник», покупка: "));
+        assertFalse(text.contains(request.toString()));
+        assertFalse(text.contains(today.format(DateTimeFormatter.ofPattern("dd.MM"))));
+    }
+
+    @Test
+    void moderateDoesNotNotifyOwnerItself() {
+        UUID item = publish("Чайник", Offer.SALE);
+
+        as(moderator).moderate(item, true, "Запрещённая вещь");
+
+        assertTrue(messages(owner).isEmpty());
+    }
+
+    @Test
+    void ownVisibleSkipsDrafts() {
+        UUID kettle = publish("Чайник", Offer.SALE);
+        as(owner).saveCard(null, card("Стул", Offer.SALE, Terms.FREE));
+
+        List<Item> rows = as(owner).ownVisible();
+
+        assertEquals(1, rows.size());
+        assertEquals(kettle, rows.getFirst().id);
+    }
+
+    @Test
+    void wantedRowsSplitOwnAndOthers() {
+        UUID wanted = as(renter).wanted("Ищу палатку", null, "Недорого");
+        as(owner).wanted("Ищу стул", null, "Бесплатно");
+
+        List<WantedRow> mine = as(renter).wantedRows(true);
+        List<WantedRow> others = as(renter).wantedRows(false);
+
+        assertEquals(1, mine.size());
+        assertEquals(wanted, mine.getFirst().wanted().id);
+        assertEquals(renter, mine.getFirst().author());
+        assertEquals(1, others.size());
+        assertEquals("Ищу стул", others.getFirst().wanted().description);
+    }
+
+    @Test
+    void offersShowOnlyVisibleItems() {
+        UUID wanted = as(renter).wanted("Ищу палатку", null, "Недорого");
+        UUID tent = publish("Палатка", Offer.RENT);
+        UUID stove = publish("Плитка", Offer.RENT);
+        as(owner).reply(wanted, tent);
+        as(owner).reply(wanted, stove);
+        as(owner).hide(stove, false);
+
+        List<Item> rows = as(renter).offers(wanted);
+
+        assertEquals(1, rows.size());
+        assertEquals(tent, rows.getFirst().id);
+    }
+
+    @Test
+    void offersOfUnknownRequestAreRejected() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> as(renter).offers(UUID.randomUUID()));
+
+        assertEquals("Запрос не найден.", error.getMessage());
+    }
+
+    @Test
+    void itemHistoryCountsRentalsAndReviews() {
+        UUID item = publish("Палатка", Offer.RENT);
+        UUID request = issued(item);
+        as(renter).giveBack(request);
+        as(owner).giveBack(request);
+        as(renter).review(request, 5, "Спасибо", 4, "Тесная");
+        Item tent = as(owner).find(item);
+
+        assertEquals(1, as(owner).timesRented(tent));
+        assertEquals(List.of(new Rating(4, "Тесная")), as(owner).itemReviews(tent));
+    }
+
+    @Test
+    void disputeIsFoundUntilResolved() {
+        UUID item = publish("Палатка", Offer.RENT);
+        UUID request = issued(item);
+        UUID complaint = as(renter).complaint(item, request, "Сломана");
+        Item tent = as(owner).find(item);
+        Request deal = tent.requests.get(request);
+
+        assertEquals(complaint, as(owner).dispute(tent, deal).id);
+        as(moderator).resolve(item, complaint, "Решено");
+        assertNull(as(owner).dispute(tent, deal));
+    }
+
+    @Test
+    void disputesListOnlyOpenDealDisputes() {
+        UUID item = publish("Палатка", Offer.RENT);
+        UUID request = issued(item);
+        as(renter).complaint(item, item, "Обман");
+        UUID dispute = as(renter).complaint(item, request, "Сломана");
+
+        List<Dispute> rows = as(moderator).disputes();
+
+        assertEquals(1, rows.size());
+        assertEquals(dispute, rows.getFirst().complaint().id);
+        assertEquals(request, rows.getFirst().request().id);
+    }
+
+    @Test
+    void disputesNeedModerator() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> as(owner).disputes());
+
+        assertEquals("Требуются права модератора.", error.getMessage());
     }
 
     @Test

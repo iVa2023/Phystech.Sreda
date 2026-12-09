@@ -90,7 +90,7 @@ class GoodsControllerMyItemsTest extends GoodsConsoleTest {
         UUID item = addItem(owner, "Палатка", Offer.RENT, Terms.FREE);
         approveRent(item);
 
-        controller("4", "1", "3", "1").open(owner);
+        controller("4", "1", "5", "1").open(owner);
 
         assertTrue(output().contains("Сначала завершите или отмените сделку."));
         assertFalse(item(item).removed);

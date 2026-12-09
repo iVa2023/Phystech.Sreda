@@ -5,6 +5,7 @@ import java.util.List;
 import phystechsreda.controller.common.Dates;
 import phystechsreda.controller.common.Screen;
 import phystechsreda.controller.common.Section;
+import phystechsreda.controller.goods.GoodsController;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.moderation.Complaint;
 import phystechsreda.model.moderation.ModeratedListing;
@@ -14,12 +15,17 @@ public class ModerationController implements Section {
     private static final String TITLE = "Модерация";
 
     private final ModerationService moderation;
+    private final GoodsController goods;
+    private final TaskDisputesController taskDisputes;
     private final Screen screen;
 
-    public ModerationController(ModerationService moderation, Screen screen) {
+    public ModerationController(ModerationService moderation, GoodsController goods,
+                                TaskDisputesController taskDisputes, Screen screen) {
         if (moderation == null) throw new NullPointerException("Принят null в качестве сервиса модерации!");
         if (screen == null) throw new NullPointerException("Принят null в качестве экрана!");
         this.moderation = moderation;
+        this.goods = goods;
+        this.taskDisputes = taskDisputes;
         this.screen = screen;
     }
 
@@ -27,12 +33,15 @@ public class ModerationController implements Section {
     public void open(User user) {
         while (true) {
             screen.open(TITLE);
-            int choice = screen.menu("Назад", "Жалобы", "Скрытые объявления", "Пользователи");
+            int choice = screen.menu("Назад", "Жалобы", "Скрытые объявления", "Пользователи", "Споры в барахолке",
+                    "Споры по заданиям");
             if (choice == 0) return;
             try {
                 if (choice == 1) showComplaints(user);
                 if (choice == 2) showHidden(user);
                 if (choice == 3) findUser(user);
+                if (choice == 4) showGoodsDisputes(user);
+                if (choice == 5) taskDisputes.open(user);
             } catch (IllegalArgumentException | IllegalStateException e) {
                 screen.notice(e.getMessage());
             }
@@ -152,6 +161,14 @@ public class ModerationController implements Section {
             }
             target = moderation.findUser(target.id());
         }
+    }
+
+    private void showGoodsDisputes(User moderator) {
+        if (goods == null) {
+            screen.notice("Барахолка недоступна: нужна запущенная и обновлённая база данных.");
+            return;
+        }
+        goods.disputes(moderator);
     }
 
     private String listingTitle(Complaint complaint) {

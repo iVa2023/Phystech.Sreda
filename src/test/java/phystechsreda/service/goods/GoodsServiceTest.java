@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -86,12 +87,10 @@ class GoodsServiceTest {
         assertEquals(Stage.RETURNED,get(i,r).stage);
         assertTrue(m.items.get(i).sold);
     }
-    @Test void timeoutRepairAndMandatoryDisputeNotifications() {
+    @Test void timeoutRepairAndDisputeNotifications() {
         UUID i = listing(owner), r = rent(i,renter,0,2);
         UUID pending = rent(i,other,3,4);
         issued(i,r);
-        as(other).mute(true);
-        as(renter).mute(true);
         clock = Clock.offset(clock,Duration.ofDays(3));
         as(owner).tick();
         assertEquals(Stage.DECLINED,get(i,pending).stage);
@@ -101,14 +100,12 @@ class GoodsServiceTest {
         assertThrows(IllegalArgumentException.class, () -> as(renter).deposit(r,true));
         as(mod).settle(i,c.id,"Согласовано удержание",false);
         assertEquals(Stage.RETURNED,get(i,r).stage);
-        assertTrue(as(renter).dashboard("уведомления").stream().anyMatch(v -> v.contains("Просрочка")));
+        assertTrue(m.members.get(renter).messages.stream().anyMatch(v -> v.contains("срок аренды вышел")));
+        assertTrue(m.members.get(other).messages.stream().anyMatch(v -> v.contains("заявка отклонена")));
         as(owner).repair(i,false);
     }
     @Test void discoveryCalendarAndEventRescheduling() {
-        as(renter).subscribe("техника");
         UUID i = listing(owner);
-        assertFalse(as(renter).dashboard("уведомления").isEmpty());
-        as(renter).favorite(i);
         UUID wanted = as(renter).wanted("Ищу проектор",period(1,3),"С залогом");
         as(owner).reply(wanted,i);
         as(renter).found(wanted);
@@ -125,7 +122,8 @@ class GoodsServiceTest {
         int before = m.members.get(renter).messages.size();
         as(renter).tick();
         assertEquals(before + 1,m.members.get(renter).messages.size());
-        assertTrue(m.members.get(renter).messages.getLast().contains(r.toString()));
+        assertTrue(m.members.get(renter).messages.getLast().contains("«Проектор», аренда")
+                && m.members.get(renter).messages.getLast().contains("событие изменилось"));
         as(renter).tick();
         assertEquals(before + 1,m.members.get(renter).messages.size());
         assertEquals(period(2,3),get(i,r).dates);
@@ -161,25 +159,6 @@ class GoodsServiceTest {
         as(mod).resolve(i,c,"Урегулировано");
         as(renter).handover(buy);
         assertTrue(m.items.get(i).sold);
-    }
-    @Test void favoritesOnlyAnnounceReleasedDatesOrActualReturn() {
-        UUID i = listing(owner), r = rent(i,renter,0,2);
-        issued(i,r);
-        as(mod).favorite(i);
-        var messages = m.members.get(mod).messages;
-        UUID pending = rent(i,other,3,5);
-        as(other).cancel(pending);
-        assertTrue(messages.isEmpty());
-        UUID approved = rent(i,other,3,5);
-        as(owner).decide(approved,true);
-        as(other).cancel(approved);
-        assertEquals(1,messages.size());
-        assertTrue(messages.getFirst().contains(day.plusDays(3) + " — " + day.plusDays(5)));
-        as(renter).deposit(r,true);
-        as(renter).giveBack(r);
-        assertEquals(1,messages.size());
-        as(owner).giveBack(r);
-        assertTrue(messages.getLast().contains("снова свободна"));
     }
     @Test void moderatorCanSettleBeforeHandoverWithoutRecordingAReturn() {
         for (DepositDecision outcome : DepositDecision.values()) {

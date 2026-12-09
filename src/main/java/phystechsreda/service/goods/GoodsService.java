@@ -8,11 +8,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 import static phystechsreda.model.goods.Marketplace.Stage.*;
 
 public class GoodsService {
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd.MM");
     protected final Marketplace market;
     protected final UUID actor;
     protected final boolean moderator;
@@ -54,14 +56,27 @@ public class GoodsService {
         require(!m.blocked && !m.accountBlocked && (publishing ? canPublish : canApply),
                 "Нет допуска. Проверьте подтверждение почты и ограничения аккаунта.");
     }
-    protected void notify(UUID who, String text, boolean mandatory) {
-        Member m = member(who);
-        if (mandatory || !m.muted) m.messages.add(now + " " + text);
+    protected void notify(UUID who, String text) {
+        member(who).messages.add(text);
     }
-    private void both(Item i, Request r, String message, boolean mandatory) {
-        String text = i.card.title() + " [" + r.id + "] " + message;
-        notify(i.owner, text, mandatory);
-        notify(r.applicant, text, mandatory);
+    private void both(Item i, Request r, String message) {
+        String text = deal(i, r) + ": " + message;
+        notify(i.owner, text);
+        notify(r.applicant, text);
+    }
+    private static String name(Item i) {
+        return "Вещь «" + i.card.title() + "»";
+    }
+    private String deal(Item i, Request r) {
+        String title = name(i) + ", ";
+        if (r.action == Action.RENT) return title + "аренда " + dates(r.dates);
+        if (r.action == Action.BUY) return title + "покупка";
+        return title + "обмен на «" + item(r.offeredItem).card.title() + "»";
+    }
+    protected static String dates(Period period) {
+        String from = period.from().format(DAY);
+        if (period.from().equals(period.until())) return "на " + from;
+        return "с " + from + " по " + period.until().format(DAY);
     }
 
     public UUID saveCard(UUID id, Card card) {
@@ -107,7 +122,6 @@ public class GoodsService {
                 "Публикация недоступна.");
         require(!i.photo.isBlank() && !i.room.isBlank(), "Заполните фото и адрес в карточке.");
         i.status = ListingStatus.PUBLISHED;
-        announceAvailable(i, true);
     }
     public void hide(UUID id, boolean delete) {
         Item i = own(id);
@@ -181,7 +195,7 @@ public class GoodsService {
                 && p.action == action && Objects.equals(p.dates,dates) && Objects.equals(p.offeredItem,offered)),
                 "Такой запрос уже отправлен.");
         i.requests.put(r.id, r);
-        both(i,r,"Новый запрос " + action,false);
+        both(i,r,"новая заявка, ждёт ответа владельца");
         return r.id;
     }
     private Request buyout(Item i, Request r) {
@@ -198,7 +212,15 @@ public class GoodsService {
     }
     private void transition(Item i, Request r, Stage next) {
         r.stage = next;
-        both(i,r,"Статус: " + next,false);
+        both(i,r,stageText(next));
+    }
+    private static String stageText(Stage stage) {
+        if (stage == APPROVED) return "заявка одобрена";
+        if (stage == DECLINED) return "заявка отклонена";
+        if (stage == CANCELLED) return "заявка отменена";
+        if (stage == ISSUED) return "вещь передана получателю";
+        if (stage == RETURNED) return "вещь возвращена, сделка завершена";
+        return "вещь передана, сделка завершена";
     }
     private void declinePending(Item target, Request accepted) {
         for (Item i : market.items.values()) for (Request r : i.requests.values()) {
@@ -222,7 +244,7 @@ public class GoodsService {
                 declinePending(i,r);
             }
             r.proposedDates = null;
-            both(i,r,yes ? "Перенос подтверждён: " + r.dates : "Перенос отклонён. Сохранены даты: " + r.dates,false);
+            both(i,r,(yes ? "перенос подтверждён, новые даты " : "перенос отклонён, остаются даты ") + dates(r.dates));
             return;
         }
         require(r.stage == PENDING, "Запрос уже обработан.");
@@ -249,29 +271,7 @@ public class GoodsService {
         cancelReservation(b.item,r);
     }
     private void cancelReservation(Item i, Request r) {
-        boolean reserved = r.stage == APPROVED;
         transition(i,r,CANCELLED);
-        if (!reserved) return;
-        if (r.dates != null) {
-            LocalDate first = r.dates.from().isBefore(today) ? today : r.dates.from();
-            if (!first.isAfter(r.dates.until()) && visible(i) && available(i,new Period(first,r.dates.until()),null))
-                announce(i,false,"Освободились даты " + first + " — " + r.dates.until() + ": ");
-        } else announceAvailable(i,false);
-        if (r.offeredItem != null) announceAvailable(item(r.offeredItem),false);
-    }
-    private void announceAvailable(Item i, boolean fresh) {
-        if (!visible(i) || (!fresh && !available(i,new Period(today,today),null))) return;
-        announce(i,fresh,fresh ? "Опубликована вещь: " : "Вещь снова свободна: ");
-    }
-    private void announce(Item i, boolean fresh, String prefix) {
-        for (Member m : market.members.values()) {
-            if (m.id.equals(i.owner)) continue;
-            if (m.favorites.contains(i.id) || (fresh && m.subscriptions.stream().anyMatch(q -> matches(i,q))))
-                notify(m.id,prefix + i.card.title() + " " + i.id,false);
-        }
-    }
-    protected boolean matches(Item i,String query) {
-        return (i.card.title() + " " + i.card.category()).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT));
     }
     public void handover(UUID id) {
         Booking b = booking(id);
@@ -335,7 +335,6 @@ public class GoodsService {
         }
         if (r.partnerReturned && r.ownerAccepted) {
             transition(b.item,r,RETURNED);
-            announceAvailable(b.item,false);
         }
     }
     public void extension(UUID id, LocalDate end, boolean approve) {
@@ -345,14 +344,14 @@ public class GoodsService {
         if (end != null) require(actor.equals(r.applicant),"Запрашивает арендатор.");
         else {
             require(actor.equals(b.item.owner) && r.extension != null, "Нет запроса на продление.");
-            if (!approve) { r.extension = null; both(b.item,r,"Продление отклонено",false); return; }
+            if (!approve) { r.extension = null; both(b.item,r,"продление отклонено"); return; }
             end = r.extension;
         }
         Period extended = new Period(r.dates.from(),end);
         require(end.isAfter(r.dates.until()) && available(b.item,extended,r),"Новый срок занят или закрыт.");
         if (actor.equals(r.applicant)) r.extension = end;
         else { r.dates = extended; r.extension = null; declinePending(b.item,r); }
-        both(b.item,r,"Продление до " + end + (r.extension == null ? " подтверждено" : " запрошено"),false);
+        both(b.item,r,(r.extension == null ? "продление подтверждено до " : "запрошено продление до ") + end.format(DAY));
     }
     public void reschedule(UUID id, Period period) {
         Booking b = booking(id);
@@ -371,7 +370,7 @@ public class GoodsService {
             r.submitted = now.toEpochMilli();
         }
         r.eventVersion = e.version();
-        both(b.item,r,"Новые даты требуют подтверждения: " + period,false);
+        both(b.item,r,"новые даты " + dates(period) + " ждут подтверждения");
     }
     public void calendar(UUID id, Period period, boolean close) {
         Item i = own(id);
@@ -384,7 +383,7 @@ public class GoodsService {
         Item i = own(id);
         require(!i.sold && !i.removed && i.broken != broken,"Статус уже установлен или вещь закрыта.");
         i.broken = broken;
-        if (!broken) { announceAvailable(i,false); return; }
+        if (!broken) return;
         declinePending(i,null);
         for (Item primary : market.items.values()) for (Request r : primary.requests.values()) {
             if (!involves(i,primary,r)) continue;
@@ -404,7 +403,7 @@ public class GoodsService {
             r.itemReview = new Rating(itemStars,itemComment);
         }
         r.reviews.put(actor,new Rating(stars,comment));
-        notify(actor.equals(b.item.owner) ? r.applicant : b.item.owner,"Новый отзыв по сделке " + id,false);
+        notify(actor.equals(b.item.owner) ? r.applicant : b.item.owner,deal(b.item,r) + ": вам оставили отзыв");
     }
 
     public UUID complaint(UUID itemId, UUID subject, String reason) {
@@ -414,7 +413,7 @@ public class GoodsService {
             Complaint c = new Complaint();
             c.reporter = actor; c.subject = subject; c.reason = reason;
             member(actor).taskComplaints.put(c.id,c);
-            notify(actor,"Жалоба на задание принята: " + c.id,true);
+            notify(actor,"Жалоба на задание принята.");
             return c.id;
         }
         Item i = item(itemId);
@@ -424,8 +423,8 @@ public class GoodsService {
         Complaint c = new Complaint();
         c.reporter = actor; c.subject = subject; c.reason = reason;
         i.complaints.put(c.id,c);
-        if (r != null) both(i,r,"Открыт спор: " + reason,true);
-        else notify(i.owner,"Жалоба: " + reason,true);
+        if (r != null) both(i,r,"открыт спор: " + reason);
+        else notify(i.owner,name(i) + ": жалоба на объявление: " + reason);
         return c.id;
     }
     public void resolve(UUID itemId, UUID complaintId, String reason) {
@@ -435,7 +434,7 @@ public class GoodsService {
                 Complaint c = m.taskComplaints.get(complaintId);
                 if (c == null || c.resolution != null) continue;
                 c.resolution = reason;
-                notify(m.id,"Решение по жалобе " + complaintId + ": " + reason,true);
+                notify(m.id,"Решение по жалобе на задание: " + reason);
                 return;
             }
             throw new IllegalArgumentException("Открытая жалоба не найдена.");
@@ -445,8 +444,9 @@ public class GoodsService {
         require(c != null && c.resolution == null,"Спор не найден или закрыт.");
         c.resolution = reason;
         Request r = i.requests.get(c.subject);
-        if (r != null) both(i,r,"Решение: " + reason,true);
-        else { notify(c.reporter,reason,true); notify(i.owner,reason,true); }
+        String text = "решение модератора: " + reason;
+        if (r != null) both(i,r,text);
+        else { notify(c.reporter,name(i) + ": " + text); notify(i.owner,name(i) + ": " + text); }
     }
     public void settle(UUID itemId, UUID complaintId, String decision, boolean refund) {
         settle(itemId,complaintId,decision,refund ? DepositDecision.RETURNED : DepositDecision.RETAINED);
@@ -478,7 +478,6 @@ public class GoodsService {
         r.partnerReturned = true;
         r.ownerAccepted = true;
         transition(i,r,RETURNED);
-        announceAvailable(i,false);
     }
     public void moderate(UUID id, boolean hide, String reason) {
         require(moderator && !reason.isBlank(),"Нужны полномочия и причина.");
@@ -487,8 +486,7 @@ public class GoodsService {
         i.hiddenCard = hide ? i.card : null;
         i.hiddenReason = hide ? reason : null;
         i.awaitingReview = false;
-        if (hide) declinePending(i,null); else announceAvailable(i,true);
-        notify(i.owner,"Решение по объявлению " + id + ": " + reason,true);
+        if (hide) declinePending(i,null);
     }
     public void resubmit(UUID id) {
         Item i = own(id);
@@ -499,10 +497,10 @@ public class GoodsService {
     public void block(UUID user, String reason) {
         require(moderator && !actor.equals(user) && !reason.isBlank(),"Нужны полномочия и причина.");
         member(user).blocked = true;
-        notify(user,"Блокировка барахолки: " + reason,true);
+        notify(user,"Вас заблокировали в барахолке: " + reason);
         for (Item i : market.items.values()) for (Request r : i.requests.values()) {
             if ((i.owner.equals(user) || r.applicant.equals(user)) && (r.reserved() || r.stage == PENDING))
-                both(i,r,"Участник заблокирован. По передаче и залогу обратитесь к модератору.",true);
+                both(i,r,"участник заблокирован, по передаче и залогу обратитесь к модератору");
         }
     }
     public void tick() {
@@ -510,18 +508,18 @@ public class GoodsService {
             if (r.stage == APPROVED && r.proposedDates != null
                     && now.toEpochMilli() - r.rescheduleRequestedAt >= Duration.ofHours(24).toMillis()) {
                 r.proposedDates = null;
-                both(i,r,"Время подтверждения переноса истекло. Сохранены даты: " + r.dates,false);
+                both(i,r,"перенос не подтвердили за сутки, остаются даты " + dates(r.dates));
             }
             if (r.stage == PENDING && now.toEpochMilli() - r.submitted >= Duration.ofHours(24).toMillis())
                 transition(i,r,DECLINED);
             if (r.action != Action.RENT || !(r.reserved() || r.stage == PENDING)) continue;
-            if (r.stage == APPROVED && today.equals(r.dates.from())) reminder(i,r,"Сегодня выдача",false);
-            if (r.held() && today.plusDays(1).equals(r.dates.until())) reminder(i,r,"Завтра возврат",false);
+            if (r.stage == APPROVED && today.equals(r.dates.from())) reminder(i,r,"сегодня день передачи");
+            if (r.held() && today.plusDays(1).equals(r.dates.until())) reminder(i,r,"завтра последний день аренды");
             if (today.isAfter(r.dates.until())) {
                 r.extension = null;
                 if (r.held()) {
                     r.stage = OVERDUE;
-                    reminder(i,r,"Просрочка " + today,true);
+                    reminder(i,r,"срок аренды вышел, верните вещь");
                 }
             }
             if (r.event != null) {
@@ -530,13 +528,13 @@ public class GoodsService {
                 if (e != null && !e.status().equals("ARCHIVED") && (e.starts() + " " + e.location()).equals(r.eventVersion))
                     r.eventVersion = version;
                 if (!version.equals(r.eventVersion)) {
-                    notify(r.applicant,"Событие изменилось. Можно оставить бронь, отменить её или запросить новые даты: " + r.id,false);
+                    notify(r.applicant,deal(i,r) + ": событие изменилось, бронь можно оставить, отменить или перенести");
                     r.eventVersion = version;
                 }
             }
         }
     }
-    private void reminder(Item i, Request r, String message, boolean mandatory) {
-        if (r.reminders.add(message + " " + r.dates)) both(i,r,message,mandatory);
+    private void reminder(Item i, Request r, String message) {
+        if (r.reminders.add(message + " " + today)) both(i,r,message);
     }
 }

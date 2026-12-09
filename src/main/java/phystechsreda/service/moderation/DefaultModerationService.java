@@ -18,6 +18,7 @@ import phystechsreda.repository.common.ListingRepository;
 import phystechsreda.repository.goods.MarketplaceRepository;
 import phystechsreda.repository.moderation.ComplaintRepository;
 import phystechsreda.service.goods.GoodsService;
+import phystechsreda.service.notifications.NotificationService;
 
 public class DefaultModerationService implements ModerationService {
     private static final int MAX_REASON_LENGTH = 500;
@@ -27,12 +28,13 @@ public class DefaultModerationService implements ModerationService {
     private final ListingRepository<TaskListing, TaskListing.Details> tasks;
     private final ListingRepository<EventListing, EventListing.Details> events;
     private final MarketplaceRepository marketplace;
+    private final NotificationService notifications;
 
     public DefaultModerationService(ComplaintRepository complaints, UserRepository users,
                                     ListingRepository<TaskListing, TaskListing.Details> tasks,
                                     ListingRepository<EventListing, EventListing.Details> events,
-                                    MarketplaceRepository marketplace) {
-        if (complaints == null || users == null || tasks == null || events == null) {
+                                    MarketplaceRepository marketplace, NotificationService notifications) {
+        if (complaints == null || users == null || tasks == null || events == null || notifications == null) {
             throw new IllegalArgumentException("Dependencies cannot be null");
         }
         this.complaints = complaints;
@@ -40,6 +42,7 @@ public class DefaultModerationService implements ModerationService {
         this.tasks = tasks;
         this.events = events;
         this.marketplace = marketplace;
+        this.notifications = notifications;
     }
 
     @Override
@@ -91,30 +94,43 @@ public class DefaultModerationService implements ModerationService {
     public void hide(UUID moderatorId, ListingKind kind, UUID listingId, String reason) {
         requireModerator(moderatorId);
         String text = checkReason(reason, "Укажите причину: её увидит автор объявления.");
-        if (findListing(kind, listingId).hiddenReason() != null) {
+        ModeratedListing listing = findListing(kind, listingId);
+        if (listing.hiddenReason() != null) {
             throw new IllegalStateException("Объявление уже скрыто.");
         }
         if (kind == ListingKind.TASK) tasks.hide(listingId, text);
         if (kind == ListingKind.EVENT) events.hide(listingId, text);
         if (kind == ListingKind.GOOD) moderateItem(moderatorId, listingId, true, text);
-        complaints.resolve(listingId, moderatorId, "Объявление скрыто: " + text);
+        notifications.notify(listing.authorId(), name(listing) + ": модератор скрыл объявление. Причина: " + text);
+        closeComplaints(moderatorId, listingId, "Объявление скрыто: " + text);
     }
 
     @Override
     public void restore(UUID moderatorId, ListingKind kind, UUID listingId) {
         requireModerator(moderatorId);
-        if (findListing(kind, listingId).hiddenReason() == null) {
+        ModeratedListing listing = findListing(kind, listingId);
+        if (listing.hiddenReason() == null) {
             throw new IllegalStateException("Объявление не скрыто.");
         }
         if (kind == ListingKind.TASK) tasks.restore(listingId);
         if (kind == ListingKind.EVENT) events.restore(listingId);
         if (kind == ListingKind.GOOD) moderateItem(moderatorId, listingId, false, "Объявление снова в каталоге.");
+        notifications.notify(listing.authorId(), name(listing) + ": модератор вернул объявление в каталог");
     }
 
     @Override
     public void closeComplaints(UUID moderatorId, UUID listingId, String resolution) {
         requireModerator(moderatorId);
+        List<Complaint> open = new ArrayList<>();
+        for (Complaint complaint : complaints.findOpen()) {
+            if (complaint.listingId().equals(listingId)) open.add(complaint);
+        }
+        if (open.isEmpty()) return;
+        String name = name(findListing(open.getFirst().kind(), listingId));
         complaints.resolve(listingId, moderatorId, resolution);
+        for (Complaint complaint : open) {
+            notifications.notify(complaint.authorId(), name + ": ваша жалоба рассмотрена. " + resolution);
+        }
     }
 
     @Override
@@ -181,6 +197,7 @@ public class DefaultModerationService implements ModerationService {
             throw new IllegalStateException("Пользователь не заблокирован.");
         }
         users.unblock(userId);
+        notifications.notify(userId, "Модератор разблокировал ваш аккаунт");
     }
 
     private void moderateItem(UUID moderatorId, UUID itemId, boolean hide, String reason) {
@@ -190,6 +207,10 @@ public class DefaultModerationService implements ModerationService {
                     .moderate(itemId, hide, reason);
             return null;
         });
+    }
+
+    private String name(ModeratedListing listing) {
+        return listing.kind().title() + " «" + listing.title() + "»";
     }
 
     private ModeratedListing toListing(Item item) {

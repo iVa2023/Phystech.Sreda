@@ -2,11 +2,15 @@ package phystechsreda.repository.auth;
 
 import phystechsreda.exception.AuthException;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import phystechsreda.model.auth.StoredUser;
+import phystechsreda.model.auth.User;
 
 public class InMemoryUserRepository implements UserRepository {
     private final Map<String, StoredUser> usersByEmail = new HashMap<>();
@@ -39,6 +43,16 @@ public class InMemoryUserRepository implements UserRepository {
             }
         }
         return Optional.empty();
+    }
+
+    @Override
+    public synchronized List<User> findAll() {
+        List<User> all = new ArrayList<>();
+        for (StoredUser user : usersByEmail.values()) {
+            all.add(user.user());
+        }
+        all.sort(Comparator.comparing(User::email));
+        return all;
     }
 
     @Override

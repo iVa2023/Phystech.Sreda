@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import phystechsreda.exception.AuthException;
 import phystechsreda.model.auth.School;
@@ -127,5 +128,25 @@ class InMemoryUserRepositoryTest {
     @Test
     void blockUnknownUserFails() {
         assertThrows(IllegalArgumentException.class, () -> repository.block(TestUsers.id(1), TestUsers.id(2), "Спам"));
+    }
+
+    @Test
+    void findAllReturnsUsersSortedByEmail() {
+        repository.insert(TestUsers.stored(TestUsers.user(2)));
+        repository.insert(TestUsers.stored(TestUsers.user(1)));
+
+        List<User> all = repository.findAll();
+
+        assertEquals(2, all.size());
+        assertEquals(TestUsers.id(1), all.get(0).id());
+        assertEquals(TestUsers.id(2), all.get(1).id());
+    }
+
+    @Test
+    void findAllSeesBlockedUsers() {
+        repository.insert(TestUsers.stored(TestUsers.user(1)));
+        repository.block(TestUsers.id(1), TestUsers.id(2), "Спам");
+
+        assertTrue(repository.findAll().getFirst().blocked());
     }
 }

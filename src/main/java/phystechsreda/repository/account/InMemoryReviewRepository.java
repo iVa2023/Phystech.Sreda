@@ -31,6 +31,17 @@ public class InMemoryReviewRepository implements ReviewRepository {
     }
 
     @Override
+    public synchronized List<Review> findByAuthorId(UUID authorId) {
+        if (authorId == null) {
+            throw new IllegalArgumentException("authorId is null");
+        }
+        return reviews.values().stream()
+                .filter(review -> review.authorId().equals(authorId))
+                .sorted(Comparator.comparing(Review::updatedAt).reversed())
+                .toList();
+    }
+
+    @Override
     public synchronized Review save(Review review) {
         if (review == null) {
             throw new IllegalArgumentException("review is null");

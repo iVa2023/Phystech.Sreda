@@ -7,20 +7,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import phystechsreda.controller.common.Screen;
+import phystechsreda.controller.goods.GoodsController;
+import phystechsreda.model.account.AccountProfile;
+import phystechsreda.model.account.UserRole;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.moderation.Complaint;
 import phystechsreda.model.moderation.ListingKind;
 import phystechsreda.model.tasks.TaskListing;
+import phystechsreda.repository.account.InMemoryAccountRepository;
+import phystechsreda.repository.account.InMemoryDealConfirmationChecker;
+import phystechsreda.repository.account.InMemoryReviewRepository;
 import phystechsreda.repository.auth.InMemoryUserRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
+import phystechsreda.repository.goods.MarketplaceRepository;
 import phystechsreda.repository.moderation.InMemoryComplaintRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
+import phystechsreda.service.account.DefaultAccountService;
 import phystechsreda.service.moderation.DefaultModerationService;
 import phystechsreda.service.moderation.ModerationService;
+import phystechsreda.service.notifications.DefaultNotificationService;
+import phystechsreda.service.tasks.DefaultTaskService;
 import phystechsreda.support.ConsoleTest;
+import phystechsreda.support.TestDatabase;
 import phystechsreda.support.TestUsers;
 
 class ModerationControllerTest extends ConsoleTest {
@@ -28,7 +43,8 @@ class ModerationControllerTest extends ConsoleTest {
     private final InMemoryTasksRepository tasks = new InMemoryTasksRepository();
     private final InMemoryComplaintRepository complaints = new InMemoryComplaintRepository();
     private final ModerationService moderation = new DefaultModerationService(
-            complaints, users, tasks, new InMemoryEventsRepository(), null);
+            complaints, users, tasks, new InMemoryEventsRepository(), null,
+            new DefaultNotificationService(new InMemoryNotificationRepository()));
 
     private User author;
     private User reader;
@@ -166,12 +182,53 @@ class ModerationControllerTest extends ConsoleTest {
     }
 
     @Test
+    void goodsDisputesNeedMarketplace() {
+        open("4");
+
+        assertTrue(output().contains("Барахолка недоступна: нужна запущенная и обновлённая база данных."));
+    }
+
+    @Test
+    void goodsDisputesOpenFromMenu() {
+        DataSource source = TestDatabase.source();
+        InMemoryAccountRepository profiles = new InMemoryAccountRepository();
+        DefaultAccountService accounts = new DefaultAccountService(profiles, new InMemoryReviewRepository(),
+                new InMemoryDealConfirmationChecker());
+        AccountProfile profile = accounts.initializeProfileOnRegistration(moderator.id(), moderator.name(),
+                moderator.email(), moderator.phone());
+        profiles.save(profile.withRoles(Set.of(UserRole.STUDENT, UserRole.MODERATOR)));
+        Screen screen = screen("4", "");
+        GoodsController goods = new GoodsController(screen, new MarketplaceRepository(source), profiles, moderation);
+
+        new ModerationController(moderation, goods, null, screen).open(moderator);
+
+        assertTrue(output().contains("Модерация / Споры в барахолке"));
+        assertTrue(output().contains("Открытых споров нет."));
+    }
+
+    @Test
+    void taskDisputesOpenFromMenu() {
+        InMemoryAccountRepository profiles = new InMemoryAccountRepository();
+        InMemoryReviewRepository reviews = new InMemoryReviewRepository();
+        DefaultTaskService taskService = new DefaultTaskService(tasks, profiles, users, reviews,
+                new DefaultAccountService(profiles, reviews, new InMemoryDealConfirmationChecker(tasks)),
+                new DefaultNotificationService(new InMemoryNotificationRepository()));
+        Screen screen = screen("5", "");
+
+        new ModerationController(moderation, null, new TaskDisputesController(taskService, moderation, screen), screen)
+                .open(moderator);
+
+        assertTrue(output().contains("Модерация / Споры по заданиям"));
+        assertTrue(output().contains("Открытых споров нет."));
+    }
+
+    @Test
     void controllerNeedsServiceAndScreen() {
-        assertThrows(NullPointerException.class, () -> new ModerationController(null, screen()));
-        assertThrows(NullPointerException.class, () -> new ModerationController(moderation, null));
+        assertThrows(NullPointerException.class, () -> new ModerationController(null, null, null, screen()));
+        assertThrows(NullPointerException.class, () -> new ModerationController(moderation, null, null, null));
     }
 
     private void open(String... input) {
-        new ModerationController(moderation, screen(input)).open(moderator);
+        new ModerationController(moderation, null, null, screen(input)).open(moderator);
     }
 }

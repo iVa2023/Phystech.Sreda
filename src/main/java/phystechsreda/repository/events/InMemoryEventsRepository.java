@@ -5,11 +5,10 @@ import java.util.UUID;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.events.EventListing;
 import phystechsreda.repository.common.InMemoryListingRepository;
-import phystechsreda.repository.common.PublishableListingRepository;
 
 public final class InMemoryEventsRepository
         extends InMemoryListingRepository<EventListing, EventListing.Details>
-        implements PublishableListingRepository<EventListing, EventListing.Details> {
+        implements EventRepository {
 
     @Override
     public boolean publish(UUID id, UUID organizerId) {
@@ -17,7 +16,16 @@ public final class InMemoryEventsRepository
                 event -> event.status() == ListingStatus.DRAFT,
                 event -> new EventListing(
                         event.id(), event.organizerId(), event.details(),
-                        ListingStatus.PUBLISHED, event.createdAt(), event.hiddenReason()));
+                        ListingStatus.PUBLISHED, event.createdAt(), event.hiddenReason(), event.cancelReason()));
+    }
+
+    @Override
+    public boolean cancel(UUID id, UUID organizerId, String reason) {
+        return transition(id, organizerId,
+                event -> event.status() == ListingStatus.PUBLISHED,
+                event -> new EventListing(
+                        event.id(), event.organizerId(), event.details(),
+                        ListingStatus.ARCHIVED, event.createdAt(), event.hiddenReason(), reason));
     }
 
     @Override
@@ -47,21 +55,21 @@ public final class InMemoryEventsRepository
 
     @Override
     protected EventListing newEntry(UUID id, UUID authorId, EventListing.Details details, OffsetDateTime createdAt) {
-        return new EventListing(id, authorId, details, ListingStatus.DRAFT, createdAt, null);
+        return new EventListing(id, authorId, details, ListingStatus.DRAFT, createdAt, null, null);
     }
 
     @Override
     protected EventListing withDetails(EventListing existing, EventListing.Details details) {
         return new EventListing(
                 existing.id(), existing.organizerId(), details, existing.status(), existing.createdAt(),
-                existing.hiddenReason());
+                existing.hiddenReason(), existing.cancelReason());
     }
 
     @Override
     protected EventListing withdrawn(EventListing existing) {
         return new EventListing(
                 existing.id(), existing.organizerId(), existing.details(),
-                ListingStatus.ARCHIVED, existing.createdAt(), existing.hiddenReason());
+                ListingStatus.ARCHIVED, existing.createdAt(), existing.hiddenReason(), existing.cancelReason());
     }
 
     @Override
@@ -72,6 +80,6 @@ public final class InMemoryEventsRepository
     @Override
     protected EventListing withHiddenReason(EventListing existing, String reason) {
         return new EventListing(existing.id(), existing.organizerId(), existing.details(),
-                existing.status(), existing.createdAt(), reason);
+                existing.status(), existing.createdAt(), reason, existing.cancelReason());
     }
 }

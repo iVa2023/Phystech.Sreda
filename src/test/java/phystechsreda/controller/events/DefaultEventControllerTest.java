@@ -12,19 +12,32 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import phystechsreda.model.account.AccountProfile;
+import phystechsreda.model.account.RestrictionType;
+import phystechsreda.model.account.ModerationStanding;
+import phystechsreda.model.account.AccountStatus;
 import phystechsreda.model.auth.User;
 import phystechsreda.model.common.ListingStatus;
 import phystechsreda.model.events.EventListing;
+import phystechsreda.model.notifications.Notification;
 import phystechsreda.repository.account.InMemoryAccountRepository;
+import phystechsreda.repository.account.InMemoryDealConfirmationChecker;
+import phystechsreda.repository.account.InMemoryReviewRepository;
 import phystechsreda.repository.auth.InMemoryUserRepository;
+import phystechsreda.repository.events.InMemoryEventRegistrationRepository;
 import phystechsreda.repository.events.InMemoryEventsRepository;
 import phystechsreda.repository.moderation.InMemoryComplaintRepository;
+import phystechsreda.repository.notifications.InMemoryNotificationRepository;
 import phystechsreda.repository.tasks.InMemoryTasksRepository;
+import phystechsreda.service.account.DefaultAccountService;
 import phystechsreda.service.events.DefaultEventService;
 import phystechsreda.service.moderation.DefaultModerationService;
+import phystechsreda.service.notifications.DefaultNotificationService;
 import phystechsreda.support.ConsoleTest;
 import phystechsreda.support.TestUsers;
 
@@ -34,12 +47,21 @@ class DefaultEventControllerTest extends ConsoleTest {
     private final InMemoryUserRepository users = new InMemoryUserRepository();
     private final InMemoryAccountRepository profiles = new InMemoryAccountRepository();
     private final InMemoryEventsRepository events = new InMemoryEventsRepository();
-    private final DefaultEventService service = new DefaultEventService(events, profiles, users);
+    private final InMemoryEventRegistrationRepository registrations = new InMemoryEventRegistrationRepository();
+    private final InMemoryReviewRepository reviews = new InMemoryReviewRepository();
+    private final DefaultNotificationService notifications =
+            new DefaultNotificationService(new InMemoryNotificationRepository());
+    private final DefaultAccountService accounts = new DefaultAccountService(profiles, reviews,
+            new InMemoryDealConfirmationChecker(new InMemoryTasksRepository(), events, registrations));
+    private final DefaultEventService service = new DefaultEventService(events, registrations, profiles, users,
+            reviews, accounts, notifications);
     private final DefaultModerationService moderation = new DefaultModerationService(
-            new InMemoryComplaintRepository(), users, new InMemoryTasksRepository(), events, null);
+            new InMemoryComplaintRepository(), users, new InMemoryTasksRepository(), events, null,
+            new DefaultNotificationService(new InMemoryNotificationRepository()));
     private final User author = TestUsers.user(1);
     private final User reader = TestUsers.user(2);
     private final User moderator = TestUsers.moderator(3);
+    private final User guest = TestUsers.user(4);
     private final LocalDateTime start = LocalDate.now().plusDays(5).atTime(19, 0);
 
     @BeforeEach
@@ -47,8 +69,21 @@ class DefaultEventControllerTest extends ConsoleTest {
         users.insert(TestUsers.stored(author));
         users.insert(TestUsers.stored(reader));
         users.insert(TestUsers.stored(moderator));
+        users.insert(TestUsers.stored(guest));
         profiles.save(AccountProfile.createFromRegistration(author.id(), author.name(), author.email(),
                 author.phone()).withPhystechEmail(author.email(), true));
+    }
+
+    @Test
+    void restrictedOrganizerSeesMessageBeforeForm() {
+        AccountProfile profile = profiles.findByUserId(author.id()).orElseThrow();
+        profiles.save(profile.withStanding(new ModerationStanding(AccountStatus.RESTRICTED, "Срыв событий",
+                Set.of(RestrictionType.CANNOT_ORGANIZE_EVENTS))));
+
+        open(author, "3");
+
+        assertTrue(output().contains("Вам запрещено организовывать мероприятия."));
+        assertFalse(output().contains("шаг 1 из 7"));
     }
 
     private void open(User user, String... lines) {
@@ -74,6 +109,30 @@ class DefaultEventControllerTest extends ConsoleTest {
 
     private EventListing addEvent(String title) {
         return addEvent(title, "Игры и кино", 2, null);
+    }
+
+    private EventListing addEvent(String title, Integer capacity) {
+        OffsetDateTime startsAt = start.atZone(ZoneId.systemDefault()).toOffsetDateTime();
+        EventListing draft = service.createEventDraft(author.id(), new EventListing.Details(title,
+                "Приходите играть", "Игры и кино", "Клуб общежития 6", startsAt, startsAt.plusHours(2), null,
+                capacity));
+        return service.publishEvent(author.id(), draft.id());
+    }
+
+    private EventListing finishedEvent(Integer capacity) {
+        OffsetDateTime startsAt = OffsetDateTime.now().minusHours(3);
+        EventListing event = events.create(author.id(), new EventListing.Details("Кино", "Приходите играть",
+                "Игры и кино", "Клуб общежития 6", startsAt, startsAt.plusHours(2), null, capacity));
+        events.publish(event.id(), author.id());
+        return event;
+    }
+
+    private List<String> inbox(User user) {
+        List<String> texts = new ArrayList<>();
+        for (Notification notification : notifications.findAll(user.id())) {
+            texts.add(notification.text());
+        }
+        return texts;
     }
 
     private EventListing savedEvent() {
@@ -153,12 +212,13 @@ class DefaultEventControllerTest extends ConsoleTest {
         open(author, "1", "1");
         assertTrue(output().contains("Организатор"));
         assertFalse(output().contains("Пожаловаться"));
+        assertFalse(output().contains("Записаться"));
     }
 
     @Test
     void readerCanComplainAboutEvent() {
         addEvent("Квиз");
-        open(reader, "1", "1", "1", "Обман");
+        open(reader, "1", "1", "2", "Обман");
         assertTrue(output().contains("Жалоба отправлена модератору."));
         assertEquals(1, moderation.findOpenComplaints(moderator.id()).size());
     }
@@ -166,7 +226,7 @@ class DefaultEventControllerTest extends ConsoleTest {
     @Test
     void moderatorCanHideEvent() {
         EventListing event = addEvent("Квиз");
-        open(moderator, "1", "1", "1", "Запрещено");
+        open(moderator, "1", "1", "2", "Запрещено");
         assertTrue(output().contains("Объявление скрыто из каталога."));
         assertEquals("Запрещено", events.findById(event.id()).orElseThrow().hiddenReason());
     }
@@ -220,7 +280,7 @@ class DefaultEventControllerTest extends ConsoleTest {
     @Test
     void formCanSaveDraft() {
         open(author, "3", "Вечер настольных игр", "Приходите играть", "4", "Клуб общежития 6", startText(),
-                "2", "1", "8");
+                "2", "1", "10");
         assertTrue(output().contains("Черновик сохранён. Он лежит в пункте «Мои события»."));
         assertEquals(ListingStatus.DRAFT, savedEvent().status());
     }
@@ -325,11 +385,10 @@ class DefaultEventControllerTest extends ConsoleTest {
     }
 
     @Test
-    void userWithoutProfileCannotSaveEvent() {
-        open(reader, "3", "Квиз", "Приходите играть", "4", "Клуб общежития 6", startText(), "2", "1",
-                "9", "0");
+    void userWithoutProfileCannotStartEvent() {
+        open(reader, "3");
         assertTrue(output().contains("Профиль пользователя не найден."));
-        assertTrue(output().contains("Изменения не сохранены."));
+        assertFalse(output().contains("шаг 1 из 7"));
     }
 
     @Test
@@ -373,7 +432,7 @@ class DefaultEventControllerTest extends ConsoleTest {
     @Test
     void publishedEventCanBeArchived() {
         addEvent("Квиз");
-        open(author, "4", "1", "3");
+        open(author, "4", "1", "5");
         assertEquals(ListingStatus.ARCHIVED, savedEvent().status());
     }
 
@@ -426,5 +485,384 @@ class DefaultEventControllerTest extends ConsoleTest {
         open(author, "4", "1", "1");
         assertTrue(output().contains("3 ч."));
         assertTrue(output().contains("Сохранить изменения"));
+    }
+
+    @Test
+    void reviewCanSetCapacity() {
+        open(author, "3", "Квиз", "Приходите играть", "4", "Клуб общежития 6", startText(), "2", "1",
+                "8", "20", "9");
+        assertTrue(output().contains("без ограничений"));
+        assertTrue(output().contains("Сколько мест?"));
+        assertEquals(20, savedEvent().details().capacity());
+    }
+
+    @Test
+    void enterRemovesCapacity() {
+        open(author, "3", "Квиз", "Приходите играть", "4", "Клуб общежития 6", startText(), "2", "1",
+                "8", "20", "8", "", "9");
+        assertNull(savedEvent().details().capacity());
+    }
+
+    @Test
+    void leavingCapacityKeepsOldValue() {
+        open(author, "3", "Квиз", "Приходите играть", "4", "Клуб общежития 6", startText(), "2", "1",
+                "8", "20", "8", "0", "9");
+        assertEquals(20, savedEvent().details().capacity());
+    }
+
+    @Test
+    void wrongCapacityIsRejected() {
+        open(author, "3", "Квиз", "Приходите играть", "4", "Клуб общежития 6", startText(), "2", "1",
+                "8", "много");
+        assertTrue(output().contains("Нужно целое число больше нуля. Например: 20"));
+    }
+
+    @Test
+    void editingKeepsCapacity() {
+        addEvent("Квиз", 5);
+        open(author, "4", "1", "1", "9");
+        assertTrue(output().contains("Изменения сохранены."));
+        assertEquals(5, savedEvent().details().capacity());
+    }
+
+    @Test
+    void cardShowsUnlimitedPlaces() {
+        addEvent("Квиз");
+        open(reader, "1", "1");
+        assertTrue(output().contains("без ограничений, записались: 0"));
+        assertTrue(output().contains("Записаться"));
+    }
+
+    @Test
+    void cardShowsFreePlaces() {
+        EventListing event = addEvent("Квиз", 10);
+        service.register(guest.id(), event.id());
+        open(reader, "1", "1");
+        assertTrue(output().contains("занято 1 из 10, свободно 9"));
+    }
+
+    @Test
+    void readerCanRegister() {
+        EventListing event = addEvent("Квиз", 10);
+        open(reader, "1", "1", "1");
+        assertTrue(output().contains("Вы записаны на событие."));
+        assertEquals(List.of(reader.id()), service.findRegistrations(event.id()).participants());
+    }
+
+    @Test
+    void fullEventOffersWaitingList() {
+        EventListing event = addEvent("Квиз", 1);
+        service.register(guest.id(), event.id());
+        open(reader, "1", "1", "1");
+        assertTrue(output().contains("занято 1 из 1, в листе ожидания 0"));
+        assertTrue(output().contains("Встать в лист ожидания"));
+        assertTrue(output().contains("Мест нет. Вы в листе ожидания, место 1."));
+        assertEquals(1, service.findRegistrations(event.id()).waitingPlace(reader.id()));
+    }
+
+    @Test
+    void registeredReaderSeesOwnStatus() {
+        EventListing event = addEvent("Квиз", 1);
+        service.register(guest.id(), event.id());
+        service.register(reader.id(), event.id());
+        open(reader, "1", "1");
+        assertTrue(output().contains("Ваша запись"));
+        assertTrue(output().contains("в листе ожидания, место 1"));
+        assertTrue(output().contains("Отменить запись"));
+        assertFalse(output().contains("Записаться"));
+    }
+
+    @Test
+    void readerCanCancelFromCatalog() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        open(reader, "1", "1", "1");
+        assertTrue(output().contains("Запись отменена."));
+        assertTrue(service.findRegistrations(event.id()).users().isEmpty());
+    }
+
+    @Test
+    void startedEventCannotBeJoined() {
+        OffsetDateTime hourAgo = OffsetDateTime.now().minusHours(1);
+        EventListing event = events.create(author.id(), new EventListing.Details("Квиз", "Приходите играть",
+                "Игры и кино", "Клуб общежития 6", hourAgo, hourAgo.plusHours(3), null));
+        events.publish(event.id(), author.id());
+        open(reader, "1", "1");
+        assertTrue(output().contains("Событие уже началось, запись закрыта."));
+        assertFalse(output().contains("Записаться"));
+        assertTrue(output().contains("Пожаловаться"));
+    }
+
+    @Test
+    void myRegistrationsAreEmptyAtFirst() {
+        open(reader, "5");
+        assertTrue(output().contains("Вы пока никуда не записались."));
+    }
+
+    @Test
+    void myRegistrationsShowStatus() {
+        EventListing quiz = addEvent("Квиз", 1);
+        EventListing movie = addEvent("Кино", 1);
+        service.register(guest.id(), quiz.id());
+        service.register(reader.id(), quiz.id());
+        service.register(reader.id(), movie.id());
+        open(reader, "5");
+        assertTrue(output().contains("Квиз — " + startText() + "–21:00 — в листе ожидания, место 1"));
+        assertTrue(output().contains("Кино — " + startText() + "–21:00 — участник"));
+    }
+
+    @Test
+    void myRegistrationCanBeCancelled() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        open(reader, "5", "1", "1");
+        assertTrue(output().contains("Запись отменена."));
+        assertTrue(output().contains("Вы пока никуда не записались."));
+        assertTrue(service.findMyRegistrations(reader.id()).isEmpty());
+    }
+
+    @Test
+    void archivedRegistrationShowsReason() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        service.archiveEvent(author.id(), event.id());
+        open(reader, "5", "1");
+        assertTrue(output().contains("Событие убрано в архив, запись закрыта."));
+        assertTrue(output().contains("Отменить запись"));
+    }
+
+    @Test
+    void organizerSeesParticipantsAndWaitingList() {
+        EventListing event = addEvent("Квиз", 1);
+        service.register(reader.id(), event.id());
+        service.register(guest.id(), event.id());
+        open(author, "4", "1", "6");
+        assertTrue(output().contains("Участники (1)"));
+        assertTrue(output().contains("События / Квиз / Участники"));
+        assertTrue(output().contains("  1  Пользователь Номер2, +79000000002"));
+        assertTrue(output().contains("Лист ожидания:"));
+        assertTrue(output().contains("  1  Пользователь Номер4, +79000000004"));
+    }
+
+    @Test
+    void emptyParticipantsListSaysSo() {
+        addEvent("Квиз");
+        open(author, "4", "1", "6");
+        assertTrue(output().contains("Пока никто не записался."));
+        assertFalse(output().contains("Лист ожидания:"));
+    }
+
+    @Test
+    void unknownParticipantIsShownAsUnknown() {
+        EventListing event = addEvent("Квиз");
+        registrations.add(event.id(), TestUsers.id(9));
+        open(author, "4", "1", "6");
+        assertTrue(output().contains("  1  неизвестен"));
+    }
+
+    @Test
+    void draftHasNoParticipantsAction() {
+        addDraft("Квиз");
+        open(author, "4", "1");
+        assertFalse(output().contains("Участники ("));
+    }
+
+    @Test
+    void archivedEventStillShowsParticipants() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        service.archiveEvent(author.id(), event.id());
+        open(author, "4", "1", "1");
+        assertTrue(output().contains("  1  Пользователь Номер2, +79000000002"));
+    }
+
+    @Test
+    void cardShowsOrganizerWithoutRating() {
+        addEvent("Квиз");
+        open(reader, "1", "1");
+        assertTrue(output().contains("Пользователь Номер1, нет оценок"));
+    }
+
+    @Test
+    void cardShowsOrganizerRating() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        service.leaveReview(reader.id(), event.id(), 5, "Было весело");
+        addEvent("Квиз");
+        open(guest, "1", "1");
+        assertTrue(output().contains("Пользователь Номер1, рейтинг организатора 5.00"));
+        assertFalse(output().contains("Отзывы участников:"));
+    }
+
+    @Test
+    void publishedEventOffersMoveAndCancel() {
+        addEvent("Квиз");
+        open(author, "4", "1");
+        assertTrue(output().contains("  2  Перенести событие"));
+        assertTrue(output().contains("  3  Отменить событие"));
+    }
+
+    @Test
+    void draftCannotBeMovedOrCancelled() {
+        addDraft("Квиз");
+        open(author, "4", "1");
+        assertFalse(output().contains("Перенести событие"));
+        assertFalse(output().contains("Отменить событие"));
+    }
+
+    @Test
+    void finishedEventCannotBeMovedOrCancelled() {
+        finishedEvent(null);
+        open(author, "4", "1");
+        assertFalse(output().contains("Перенести событие"));
+        assertFalse(output().contains("Отменить событие"));
+    }
+
+    @Test
+    void organizerCancelsEvent() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        open(author, "4", "1", "3", "Заболел ведущий");
+        assertTrue(output().contains("Все записавшиеся получат уведомление с причиной."));
+        assertTrue(output().contains("Событие отменено. Все записавшиеся получили уведомление."));
+        assertTrue(output().contains("Квиз — отменено: Заболел ведущий — "));
+        assertEquals("Заболел ведущий", savedEvent().cancelReason());
+        assertEquals(List.of("Событие «Квиз» отменено: Заболел ведущий"), inbox(reader));
+    }
+
+    @Test
+    void cancelNeedsReason() {
+        addEvent("Квиз");
+        open(author, "4", "1", "3", "");
+        assertTrue(output().contains("Укажите причину отмены."));
+        assertNull(savedEvent().cancelReason());
+    }
+
+    @Test
+    void leavingCancelKeepsEvent() {
+        addEvent("Квиз");
+        open(author, "4", "1", "3", "0");
+        assertEquals(ListingStatus.PUBLISHED, savedEvent().status());
+    }
+
+    @Test
+    void cancelledEventShowsReasonInMyRegistrations() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        service.cancelEvent(author.id(), event.id(), "Заболел ведущий");
+        open(reader, "5", "1");
+        assertTrue(output().contains("Квиз — " + startText() + "–21:00 — отменено"));
+        assertTrue(output().contains("отменено: Заболел ведущий"));
+        assertTrue(output().contains("Событие отменено, запись закрыта."));
+        assertFalse(output().contains("Отзывов пока нет."));
+    }
+
+    @Test
+    void organizerMovesEvent() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        String later = start.plusDays(1).format(DATE_TIME);
+        open(author, "4", "1", "2", "1", later, "2", "Читальный зал", "3");
+        assertTrue(output().contains("События / Событие — перенос"));
+        assertTrue(output().contains("Событие перенесено. Все записавшиеся получили уведомление."));
+        assertEquals("Читальный зал", savedEvent().details().location());
+        assertEquals(event.details().startsAt().plusDays(1), savedEvent().details().startsAt());
+        assertEquals(event.details().endsAt().plusDays(1), savedEvent().details().endsAt());
+        assertEquals(List.of("Событие «Квиз» перенесено: теперь " + later + ", Читальный зал"), inbox(reader));
+    }
+
+    @Test
+    void unchangedMoveSaysSo() {
+        addEvent("Квиз");
+        open(author, "4", "1", "2", "3");
+        assertTrue(output().contains("Время и место не изменились."));
+    }
+
+    @Test
+    void leavingMoveSavesNothing() {
+        addEvent("Квиз");
+        open(author, "4", "1", "2", "2", "Читальный зал", "0");
+        assertTrue(output().contains("Событие не перенесено."));
+        assertEquals("Клуб общежития 6", savedEvent().details().location());
+    }
+
+    @Test
+    void editingPlaceNotifiesRegistered() {
+        EventListing event = addEvent("Квиз");
+        service.register(reader.id(), event.id());
+        open(author, "4", "1", "1", "4", "Читальный зал", "9");
+        assertEquals(List.of("Событие «Квиз» перенесено: теперь " + startText() + ", Читальный зал"),
+                inbox(reader));
+    }
+
+    @Test
+    void finishedEventStaysInMyRegistrations() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        open(reader, "5", "1");
+        assertTrue(output().contains("Кино — "));
+        assertTrue(output().contains(" — прошло, можно оставить отзыв"));
+        assertTrue(output().contains("Событие уже прошло, запись закрыта."));
+        assertTrue(output().contains("Отзывов пока нет."));
+        assertTrue(output().contains("Оставить отзыв"));
+        assertFalse(output().contains("Отменить запись"));
+    }
+
+    @Test
+    void waitingUserOfFinishedEventCannotReview() {
+        EventListing event = finishedEvent(1);
+        registrations.add(event.id(), guest.id());
+        registrations.add(event.id(), reader.id());
+        open(reader, "5", "1");
+        assertTrue(output().contains(" — прошло"));
+        assertFalse(output().contains("можно оставить отзыв"));
+        assertFalse(output().contains("Оставить отзыв"));
+    }
+
+    @Test
+    void participantLeavesReview() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        open(reader, "5", "1", "1", "5", "Было весело", "1");
+        assertTrue(output().contains("Оцените организатора от 1 до 5."));
+        assertTrue(output().contains("Спасибо, отзыв сохранён."));
+        assertTrue(output().contains("Отзывы участников:"));
+        assertTrue(output().contains("  5 из 5 — Было весело"));
+        assertEquals(1, service.findEventReviews(event.id()).size());
+        assertFalse(service.canReview(reader.id(), event));
+    }
+
+    @Test
+    void reviewWithoutCommentSaysSo() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        open(reader, "5", "1", "1", "4", "", "1");
+        assertTrue(output().contains("  4 из 5 — без комментария"));
+    }
+
+    @Test
+    void leavingStarsSavesNoReview() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        open(reader, "5", "1", "1", "0");
+        assertTrue(service.findEventReviews(event.id()).isEmpty());
+    }
+
+    @Test
+    void leavingCommentSavesNoReview() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        open(reader, "5", "1", "1", "5", "0");
+        assertTrue(service.findEventReviews(event.id()).isEmpty());
+    }
+
+    @Test
+    void organizerSeesReviewsInMyEvents() {
+        EventListing event = finishedEvent(null);
+        registrations.add(event.id(), reader.id());
+        service.leaveReview(reader.id(), event.id(), 3, "Скучно");
+        open(author, "4", "1");
+        assertTrue(output().contains("рейтинг организатора 3.00"));
+        assertTrue(output().contains("  3 из 5 — Скучно"));
     }
 }

@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 public abstract class InMemoryListingRepository<T, D> implements ListingRepository<T, D> {
-    private final Map<UUID, T> entries = new HashMap<>();
+    protected final Map<UUID, T> entries = new HashMap<>();
     private final Comparator<T> newestFirst = Comparator
             .comparing(this::createdAtOf)
             .thenComparing(this::idOf)
